@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
@@ -22,7 +23,13 @@ import com.fasterxml.jackson.core.StreamReadConstraints;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.miscellaneous.PerFieldAnalyzerWrapper;
 import org.apache.lucene.document.Document;
+import org.apache.lucene.index.ConcurrentMergeScheduler;
 import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.IndexFormatTooNewException;
+import org.apache.lucene.index.IndexFormatTooOldException;
+import org.apache.lucene.index.SegmentInfos;
+import org.apache.lucene.store.FSDirectory;
+import org.apache.lucene.util.Version;
 import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
@@ -169,17 +176,25 @@ public final class KrillIndex implements IndexInfo {
     private String indexRevision;
     
     // Temp:
-    private IndexReader reader;
+    private volatile IndexReader reader;
 
-    private IndexWriter writer;
-    private boolean readerOpen = false;
-    private boolean writerOpen = false;
+    private volatile IndexWriter writer;
+    private volatile boolean readerOpen = false;
+
+    // Why the index cannot be read by this version (see incompatible)
+    private volatile String incompatible = null;
+    private volatile IOException indexFormatError = null;
+    private volatile boolean writerOpen = false;
+
+    // Writer tuning for concurrent bulk indexing (0 = Lucene defaults)
+    private int writerThreads = 0;
+    private double ramBufferSizeMB = 0;
     private Directory directory;
 
     // The commit counter is only there for
     // counting unstaged changes per thread (for bulk insertions)
     // It does not represent real unstaged documents.
-    private int commitCounter = 0;
+    private final AtomicInteger commitCounter = new AtomicInteger(0);
     // Creates the spans of the current search
     private SpanWeights spanWeights;
     private ObjectMapper mapper = new ObjectMapper();
@@ -262,6 +277,7 @@ public final class KrillIndex implements IndexInfo {
      */
     public KrillIndex (Directory directory) throws IOException {
         this.directory = directory;
+        this.checkIndexFormat();
     };
 
 
@@ -275,6 +291,64 @@ public final class KrillIndex implements IndexInfo {
      */
     public KrillIndex (Path path) throws IOException {
         this.directory = new MMapDirectory(path);
+        this.checkIndexFormat();
+    };
+
+
+    /**
+     * Report an index written by an incompatible version of Krill
+     * (i.e. of Lucene) when the index is opened, not only with the
+     * first search.
+     */
+    private void checkIndexFormat () {
+        try {
+            SegmentInfos.readLatestCommit(this.directory);
+        }
+        catch (IndexFormatTooOldException | IndexFormatTooNewException e) {
+            this.incompatible(e);
+        }
+        catch (IOException e) {
+            // E.g. no index yet; reported when the reader is opened
+        };
+    };
+
+
+    // Explain how to resolve an incompatible index format
+    private void incompatible (IOException e) {
+        String location = this.directory instanceof FSDirectory
+                ? ((FSDirectory) this.directory).getDirectory().toString()
+                : this.directory.toString();
+        boolean first = this.incompatible == null;
+        String self = "Krill " + this.version + " (Lucene " + Version.LATEST
+                + ")";
+        this.indexFormatError = e;
+        this.incompatible = "The index in " + location + " was built by "
+                + (e instanceof IndexFormatTooNewException ? "a newer"
+                        : "an older")
+                + ", incompatible version of Krill than " + self
+                + ". Use a version of Krill that can read it, or rebuild"
+                + " the index with the Krill-Indexer of " + self
+                + ". Krill 1.0 and later (Lucene 10) and earlier versions"
+                + " cannot read each other's indexes (see \"Upgrading to"
+                + " Krill 1.0\" in the Readme of Krill). Cause: "
+                + e.getMessage();
+        // Searches retry to open the index, but log it only once
+        if (first)
+            log.error(this.incompatible);
+    };
+
+
+    /**
+     * The reason why the index cannot be read by this version of
+     * Krill: an {@link IndexFormatTooNewException} for an index
+     * written by a newer version of Krill (i.e. of Lucene), an
+     * {@link IndexFormatTooOldException} for an index written by an
+     * older one, or <tt>null</tt> if the format of the index is
+     * readable (or there is no index yet). Applications like
+     * Kustvakt use it to explain the problem in their own terms.
+     */
+    public IOException getIndexFormatError () {
+        return this.indexFormatError;
     };
 
 
@@ -367,8 +441,30 @@ public final class KrillIndex implements IndexInfo {
         return usedMB > limitMB;
     };
 
-    // Open index reader
-    private void openWriter () {
+    /**
+     * Tune the {@link IndexWriter} for concurrent bulk indexing.
+     * Has to be called before the writer is opened.
+     *
+     * @param threads
+     *            Number of threads adding documents concurrently.
+     *            Values &gt; 1 raise Lucene's limit of concurrently
+     *            indexing threads (default 8) and the number of
+     *            merge threads.
+     * @param ramBufferSizeMB
+     *            Total RAM buffer of the writer in MB
+     *            (shared by all indexing threads); 0 keeps
+     *            Lucene's default of 16 MB.
+     */
+    public void configureWriter (int threads, double ramBufferSizeMB) {
+        if (writerOpen)
+            log.warn("Writer already open - configuration is ignored");
+        this.writerThreads = threads;
+        this.ramBufferSizeMB = ramBufferSizeMB;
+    };
+
+
+    // Open index writer
+    private synchronized void openWriter () {
         if (writerOpen) {
             return;
         };
@@ -385,7 +481,27 @@ public final class KrillIndex implements IndexInfo {
                 new TextAnalyzer(), analyzerPerField);
 
             // Create configuration with base analyzer
-            this.writer = new IndexWriter(this.directory, new IndexWriterConfig(analyzer));
+            IndexWriterConfig iwc = new IndexWriterConfig(analyzer);
+
+            // IndexWriter has no limit on concurrent indexing threads
+            // anymore (setMaxThreadStates() was removed after Lucene
+            // 5.2), so the number of threads only sets the merge threads
+            if (this.writerThreads > 1) {
+                ConcurrentMergeScheduler cms = new ConcurrentMergeScheduler();
+                int mergeThreads = Math.max(4, this.writerThreads / 4);
+                cms.setMaxMergesAndThreads(mergeThreads + 5, mergeThreads);
+                cms.disableAutoIOThrottle();
+                iwc.setMergeScheduler(cms);
+                log.info("Writer configured for {} indexing threads, {} merge threads",
+                         this.writerThreads, mergeThreads);
+            };
+
+            if (this.ramBufferSizeMB > 0) {
+                iwc.setRAMBufferSizeMB(this.ramBufferSizeMB);
+                log.info("Writer RAM buffer set to {} MB", this.ramBufferSizeMB);
+            };
+
+            this.writer = new IndexWriter(this.directory, iwc);
             writerOpen = true;
         }
 
@@ -398,15 +514,26 @@ public final class KrillIndex implements IndexInfo {
 
 
     // Open index reader
-    private void openReader () {
+    // Synchronized: concurrent first searches would otherwise open (and
+    // leak) one reader each
+    private synchronized void openReader () {
         if (readerOpen) {
             return;
         };
 
         try {
             // open reader
-            this.reader = DirectoryReader.open(this.directory);
+            DirectoryReader r = DirectoryReader.open(this.directory);
+            // Lucene creates the reader context lazily and not
+            // thread-safely; concurrent searches would get different
+            // contexts, and weights do not fit the leaves of another one
+            r.getContext();
+            this.reader = r;
             readerOpen = true;
+        }
+
+        catch (IndexFormatTooOldException | IndexFormatTooNewException e) {
+            this.incompatible(e);
         }
 
         // Failed to open reader
@@ -421,7 +548,7 @@ public final class KrillIndex implements IndexInfo {
 
 
     // Close index reader
-    public void closeReader () throws IOException {
+    public synchronized void closeReader () throws IOException {
         if (readerOpen || this.reader != null) {
             this.reader.close();
             this.reader = null;
@@ -464,7 +591,7 @@ public final class KrillIndex implements IndexInfo {
      */
     public void commit (boolean force) throws IOException {
         // There is something to commit
-        if (commitCounter > 0 || force)
+        if (commitCounter.get() > 0 || force)
             this.commit();
     };
 
@@ -477,7 +604,7 @@ public final class KrillIndex implements IndexInfo {
     public void commit () throws IOException {
         log.info("Internal committing index ... ");
         this.writer().commit();
-        commitCounter = 0;
+        commitCounter.set(0);
         this.closeReader();
     };
 
@@ -673,9 +800,9 @@ public final class KrillIndex implements IndexInfo {
 
             // Add document to writer
             this.writer().addDocument(doc.compile());
-            if (++commitCounter > autoCommit) {
+            if (commitCounter.incrementAndGet() > autoCommit) {
+                commitCounter.set(0);
                 this.commit();
-                commitCounter = 0;
             };
             this.indexRevision = null;
         }
@@ -723,9 +850,9 @@ public final class KrillIndex implements IndexInfo {
             return false;
         try {
             this.writer().deleteDocuments(new Term(field, term));
-            if (++commitCounter > autoCommit) {
+            if (commitCounter.incrementAndGet() > autoCommit) {
+                commitCounter.set(0);
                 this.commit();
-                commitCounter = 0;
             };
 
             this.indexRevision = null;
@@ -1498,6 +1625,16 @@ public final class KrillIndex implements IndexInfo {
 
         // Copy notification info
         kr.moveNotificationsFrom(ks);
+
+        // Users of search applications can not resolve it, the log
+        // explains it to the administrators
+        if (this.incompatible != null && this.reader() == null) {
+            kr.addError(600, "Unable to read index",
+                    "The index cannot be read by this version of the"
+                            + " search engine. Please contact the"
+                            + " administrators of this service.");
+            return kr;
+        };
 
         // Set version info to result
         if (this.getVersion() != null)

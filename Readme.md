@@ -83,28 +83,52 @@ The `Indexer` reads corpus documents and adds/updates them in a Krill
 (Lucene) index.
 
 ```
-java -jar Krill-Indexer.jar -c <properties file> \
+java -jar Krill-Indexer.jar [-c <properties file>] \
      [-i <input paths>] [-D <field> <value>] \
-     [-o <output directory>] [-a] [--progress]
+     [-o <output directory>] [-a] [-t <threads>] [--progress]
 ```
 
-- `-c`, `--config <properties file>` — configuration file (required),
-  see `src/main/resources/krill.properties.info`.
+- `-c`, `--config <properties file>` — configuration file (optional),
+  see `src/main/resources/krill.properties.info`. Without it, the
+  built-in defaults are used. The indexer only reads
+  `krill.indexDir` (replaced by `-o`), `krill.index.textSize.max`
+  (replaced by `--maxTextSize`), and the commit intervals
+  `krill.index.commit.count` (default 1000) and
+  `krill.index.commit.auto` (default 10000).
 - `-i`, `--input <input paths>` — semicolon-separated list of input
   paths. Each path can be a directory of `*.json.gz` files, a zip
   file, or a tar file (including `.tar.gz`/`.tgz`), containing
   `.json` or `.json.gz` documents; the type is auto-detected.
 - `-o`, `--outputDir <directory>` — index output directory (defaults
-  to `krill.indexDir` from the configuration).
+  to `krill.indexDir` from the configuration; required without a
+  configuration file).
 - `-D`, `--delete <field> <value>` — delete documents matching
   `field=value` instead of indexing (example: `-D textSigle
   GOE/AGX/00002`).
 - `-a`, `--addInsteadofUpsert` — always add documents, never update
   existing ones (upsert is the default).
+- `-t`, `--threads <threads>` — number of concurrent indexing threads
+  (default 1). `-t 0` uses about 75% of the available cores (e.g. 96
+  threads on 128 cores), leaving room for merge threads and garbage
+  collection. Values other than 1 require `-a`; without it, the
+  indexer falls back to a single thread.
+- `--maxTextSize <characters>` — maximum text size of a document
+  (default 20,000,000 characters; overrides `krill.index.textSize.max`).
+  Larger documents, e.g. long novels, fail to index otherwise.
+- `--ramBufferMB <MB>` — RAM buffer of the index writer, shared by all
+  threads (default: 16 MB for one thread, 64 MB per thread otherwise).
 - `--progress` — show a progress bar with ETA while indexing.
 
 Documents are upserted by default, so an interrupted run can simply
 be restarted with the same input paths.
+
+Indexing is CPU-bound, so building a new index with `-a` and multiple
+threads scales almost linearly with the number of cores: on a 128-core
+machine, 96 threads indexed DeReKo data about 60 times faster than a
+single thread. Leave some cores for Lucene's merge threads (one per
+four indexing threads); `-t 0` does this automatically. The index content is identical to a
+single-threaded build, but the internal document order (and thus the
+order of search results) is not preserved exactly.
 
 ### Metadata Exporter
 

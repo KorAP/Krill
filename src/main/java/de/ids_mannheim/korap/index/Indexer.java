@@ -2,12 +2,19 @@ package de.ids_mannheim.korap.index;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileNotFoundException;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Enumeration;
 import java.util.Properties;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Locale;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -55,11 +62,13 @@ import static com.fasterxml.jackson.core.StreamReadConstraints.DEFAULT_MAX_STRIN
  * <pre>
  * Usage:
  * 
- * java -jar Krill-Indexer.jar -c [propfile] -i [input paths] -o
- * [output directory]
+ * java -jar Krill-Indexer.jar [-c propfile] -i [input paths] -o
+ * [output directory] [-a] [-t threads]
  * 
- * java -jar Krill-Indexer.jar --config [propfile] --input [input paths]
- * --output [output directory]
+ * java -jar Krill-Indexer.jar [--config propfile] --input [input paths]
+ * --outputDir [output directory] [--addInsteadofUpsert] [--threads threads]
+ * 
+ * The configuration file is optional.
  * 
  * Input paths can be:
  * - Directories containing .json.gz files
@@ -74,7 +83,11 @@ import static com.fasterxml.jackson.core.StreamReadConstraints.DEFAULT_MAX_STRIN
  */
 public class Indexer {
     private KrillIndex index;
-    private int count;
+    private final AtomicInteger count = new AtomicInteger(0);
+    private int threads = 1;
+    private ExecutorService pool = null;
+    private Semaphore slots = null;
+    private final AtomicBoolean committing = new AtomicBoolean(false);
     private int commitCount;
     private boolean progressEnabled = false;
     private SimpleProgressBar progressBar;
@@ -108,7 +121,6 @@ public class Indexer {
 
         // Create a new index object based on the directory
         this.index = new KrillIndex(new MMapDirectory(Paths.get(path)));
-        this.count = 0;
         this.commitCount = Integer.parseInt(commitCount);
 
         jsonFilePattern = Pattern.compile(".*\\.json\\.gz$");
@@ -141,6 +153,134 @@ public class Indexer {
 
 
     /**
+     * Start the worker pool for concurrent indexing.
+     * With a single thread, documents are indexed
+     * inline by the reading thread.
+     *
+     * @param threads
+     *            Number of indexing threads.
+     */
+    private void startWorkers (int threads) {
+        this.threads = threads;
+        if (threads <= 1)
+            return;
+
+        AtomicInteger threadNo = new AtomicInteger(0);
+        this.pool = Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "krill-indexer-" + threadNo.incrementAndGet());
+            return t;
+        });
+
+        // Bound the number of documents read ahead
+        this.slots = new Semaphore(threads * 4);
+    }
+
+
+    /**
+     * Wait for all queued documents to be indexed.
+     */
+    private void finishWorkers () {
+        if (this.pool == null)
+            return;
+        this.pool.shutdown();
+        try {
+            while (!this.pool.awaitTermination(1, TimeUnit.MINUTES)) {
+                if (DEBUG)
+                    log.debug("Waiting for indexing threads ...");
+            }
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.error("Interrupted while waiting for indexing threads");
+        }
+        this.pool = null;
+    }
+
+
+    /**
+     * Index a single document, either inline or
+     * by handing it over to the worker pool.
+     *
+     * @param label
+     *            Name of the document for logging.
+     * @param data
+     *            The (possibly gzipped) JSON document.
+     * @param gzip
+     *            Whether the data is gzipped.
+     */
+    private void dispatch (String label, byte[] data, boolean gzip) {
+        if (this.pool == null) {
+            this.indexDocument(label, data, gzip);
+            return;
+        }
+
+        this.slots.acquireUninterruptibly();
+        try {
+            this.pool.execute(() -> {
+                try {
+                    this.indexDocument(label, data, gzip);
+                }
+                catch (Throwable t) {
+                    log.error("Unable to index " + label, t);
+                }
+                finally {
+                    this.slots.release();
+                }
+            });
+        }
+        catch (RuntimeException e) {
+            this.slots.release();
+            throw e;
+        }
+    }
+
+
+    // Add or upsert a single document
+    private void indexDocument (String label, byte[] data, boolean gzip) {
+        InputStream entryStream = new ByteArrayInputStream(data);
+        if (addInsteadOfUpsert) {
+            if (!progressEnabled)
+                log.info("{} Add {} to the index. ", this.count.get(), label);
+            if (this.index.addDoc(entryStream, gzip) == null) {
+                log.warn("fail.");
+                return;
+            }
+        }
+        else {
+            if (!progressEnabled)
+                log.info("{} Add or update {} to the index. ", this.count.get(), label);
+            if (this.index.upsertDoc(entryStream, gzip) == null) {
+                log.warn("fail.");
+                return;
+            }
+        }
+
+        int c = this.count.incrementAndGet();
+        if (DEBUG) {
+            log.debug("Finished adding files. (" + c + ").");
+        }
+
+        // Commit in case the commit count is reached
+        // (in addition to the autocommit initiated by KrillIndex).
+        // With concurrent indexing, skip the commit if another
+        // thread is still committing, instead of blocking.
+        if ((c % this.commitCount) == 0) {
+            if (this.committing.compareAndSet(false, true)) {
+                try {
+                    this.commit();
+                }
+                finally {
+                    this.committing.set(false);
+                }
+            }
+            else if (DEBUG) {
+                log.debug("Skip commit - commit already in progress");
+            }
+        }
+    }
+
+
+    /**
      * Parse a directory for document files.
      * 
      * @param dir
@@ -153,41 +293,12 @@ public class Indexer {
             matcher = jsonFilePattern.matcher(file);
             if (matcher.find()) {
                 file = dir.getPath() + '/' + file;
-
                 try {
-                    if (addInsteadOfUpsert) {
-                        if (!progressEnabled)
-                            log.info("{} Add {} to the index. ", this.count, file);
-                        if (this.index.addDoc(new FileInputStream(file),
-                                              true) == null) {
-                            log.warn("fail.");
-                            continue;
-                        }
-                    }
-                    else {
-                        if (!progressEnabled)
-                            log.info("{} Add or update {} to the index. ", this.count, file);
-                        if (this.index.upsertDoc(new FileInputStream(file),
-                                                 true) == null) {
-                            log.warn("fail.");
-                            continue;
-                        };
-                    };
-                    this.count++;
-                    if (DEBUG){
-                        log.debug("Finished adding files. (" + count + ").");
-                    }
-
-                    // Commit in case the commit count is reached
-                    if ((this.count % this.commitCount) == 0) {
-
-                        // This will be done in addition to the
-                        // autocommit initiated by KrillIndex
-                        this.commit();
-                    }
-                    this.stepProgress(new File(file).length());
+                    byte[] data = Files.readAllBytes(Paths.get(file));
+                    this.dispatch(file, data, true);
+                    this.stepProgress(data.length);
                 }
-                catch (FileNotFoundException e) {
+                catch (IOException e) {
                     log.error("File " + file + " is not found!");
                 }
             }
@@ -243,40 +354,13 @@ public class Indexer {
                             if (bytesRead == -1) break;
                             totalRead += bytesRead;
                         }
-                        
-                        try (InputStream entryStream = new java.io.ByteArrayInputStream(entryData)) {
-                            if (addInsteadOfUpsert) {
-                                if (!progressEnabled)
-                                    log.info("{} Add {} from tar {} to the index. ", 
-                                            this.count, entryName, tarFile.getName());
-                                if (this.index.addDoc(entryStream, isGzipped) == null) {
-                                    log.warn("fail.");
-                                    continue;
-                                }
-                            }
-                            else {
-                                if (!progressEnabled)
-                                    log.info("{} Add or update {} from tar {} to the index. ", 
-                                            this.count, entryName, tarFile.getName());
-                                if (this.index.upsertDoc(entryStream, isGzipped) == null) {
-                                    log.warn("fail.");
-                                    continue;
-                                }
-                            }
-                            
-                            this.count++;
-                            if (DEBUG) {
-                                log.debug("Finished adding files. (" + count + ").");
-                            }
 
-                            // Commit in case the commit count is reached
-                            if ((this.count % this.commitCount) == 0) {
-                                this.commit();
-                            }
-                            long nowBytes = countingStream.getBytesRead();
-                            this.stepProgress(nowBytes - prevCompressedBytes);
-                            prevCompressedBytes = nowBytes;
-                        }
+                        this.dispatch(entryName + " from tar " + tarFile.getName(),
+                                      entryData, isGzipped);
+
+                        long nowBytes = countingStream.getBytesRead();
+                        this.stepProgress(nowBytes - prevCompressedBytes);
+                        prevCompressedBytes = nowBytes;
                     }
                     else {
                         log.warn("Skip " + entryName + " from tar " + tarFile.getName()
@@ -318,34 +402,8 @@ public class Indexer {
                 
                 if (isGzipped || isPlainJson) {
                     try (InputStream entryStream = zip.getInputStream(entry)) {
-                        if (addInsteadOfUpsert) {
-                            if (!progressEnabled)
-                                log.info("{} Add {} from zip {} to the index. ", 
-                                        this.count, entryName, zipFile.getName());
-                            if (this.index.addDoc(entryStream, isGzipped) == null) {
-                                log.warn("fail.");
-                                continue;
-                            }
-                        }
-                        else {
-                            if (!progressEnabled)
-                                log.info("{} Add or update {} from zip {} to the index. ", 
-                                        this.count, entryName, zipFile.getName());
-                            if (this.index.upsertDoc(entryStream, isGzipped) == null) {
-                                log.warn("fail.");
-                                continue;
-                            }
-                        }
-                        
-                        this.count++;
-                        if (DEBUG) {
-                            log.debug("Finished adding files. (" + count + ").");
-                        }
-
-                        // Commit in case the commit count is reached
-                        if ((this.count % this.commitCount) == 0) {
-                            this.commit();
-                        }
+                        this.dispatch(entryName + " from zip " + zipFile.getName(),
+                                      entryStream.readAllBytes(), isGzipped);
                         long compSize = entry.getCompressedSize();
                         this.stepProgress(compSize > 0 ? compSize : entry.getSize());
                     }
@@ -397,10 +455,9 @@ public class Indexer {
         
         Options options = new Options();
         options.addOption(Option.builder("c").longOpt("config")
-                .desc("configuration file (defaults to "
-                        + KrillProperties.DEFAULT_PROPERTIES_LOCATION
-                        + ").")
-                .hasArg().argName("properties file").required().build());
+                .desc("configuration file (optional; "
+                        + "built-in defaults are used otherwise).")
+                .hasArg().argName("properties file").build());
         options.addOption(Option.builder("i").longOpt("input")
                 .desc("input paths separated by semicolons. Can be directories containing "
                         + "<filename>.json.gz files, zip files containing .json or .json.gz files, "
@@ -422,6 +479,21 @@ public class Indexer {
         options.addOption(Option.builder().longOpt("progress")
                 .desc("Show progress bar with ETA")
                 .build());
+        options.addOption(Option.builder("t").longOpt("threads")
+                .desc("number of concurrent indexing threads (default 1; "
+                        + "0 = 75% of the available cores). "
+                        + "Values other than 1 require -a/--addInsteadofUpsert.")
+                .hasArg().argName("threads").build());
+        options.addOption(Option.builder().longOpt("maxTextSize")
+                .desc("maximum text size of a document in characters "
+                        + "(overrides krill.index.textSize.max; "
+                        + "default " + DEFAULT_MAX_STRING_LEN + ").")
+                .hasArg().argName("characters").build());
+        options.addOption(Option.builder().longOpt("ramBufferMB")
+                .desc("RAM buffer of the index writer in MB, shared by all "
+                        + "threads (default: Lucene default of 16 MB for one "
+                        + "thread, 64 MB per thread otherwise).")
+                .hasArg().argName("MB").build());
 
         CommandLineParser parser = new DefaultParser();
 
@@ -430,20 +502,26 @@ public class Indexer {
         String deleteField = null;
         String deleteValue = null;
         boolean showProgress = false;
+        String maxTextSizeArg = null;
+        String threadsArg = null;
+        int threads = 1;
+        double ramBufferMB = 0;
         try {
             CommandLine cmd = parser.parse(options, argv);
-            log.info("Configuration file: " + cmd.getOptionValue("c"));
             propFile = cmd.getOptionValue("c");
+            if (propFile != null)
+                log.info("Configuration file: " + propFile);
 
             if (cmd.hasOption("i")) {
                 inputPaths = cmd.getOptionValues("i");
                 log.info("Input paths: " + StringUtils.join(inputPaths, ";"));
             }
 
-            if (cmd.hasOption("o")) {
-                log.info("Output directory: " + cmd.getOptionValue("o"));
-                path = cmd.getOptionValue("o");
-            }
+            // Set explicitly, as the path is static and main()
+            // may be called repeatedly (e.g. in tests)
+            path = cmd.getOptionValue("o");
+            if (path != null)
+                log.info("Output directory: " + path);
 
             if (cmd.hasOption("D")) {
                 String[] deleteArgs = cmd.getOptionValues("D");
@@ -457,18 +535,28 @@ public class Indexer {
                         "Missing required option: either -i/--input or -D/--delete");
             }
 
-            if (cmd.hasOption("a")) {
-                addInsteadOfUpsert = true;
-            };
+            // Set explicitly, as the flag is static and main()
+            // may be called repeatedly (e.g. in tests)
+            addInsteadOfUpsert = cmd.hasOption("a");
             if (cmd.hasOption("progress")) {
                 showProgress = true;
+            }
+            if (cmd.hasOption("t")) {
+                threadsArg = cmd.getOptionValue("t");
+            }
+            if (cmd.hasOption("maxTextSize")) {
+                maxTextSizeArg = cmd.getOptionValue("maxTextSize");
+            }
+            if (cmd.hasOption("ramBufferMB")) {
+                ramBufferMB = Double.parseDouble(cmd.getOptionValue("ramBufferMB"));
             }
         }
         catch (MissingOptionException e) {
             HelpFormatter formatter = new HelpFormatter();
-            String helpSyntax = "Krill indexer\n java -jar Krill-Indexer.jar -c <properties file> "
+            String helpSyntax = "Krill indexer\n java -jar Krill-Indexer.jar "
+                    + "[-c <properties file>] "
                     + "[-i <input paths>] [-D <field> <value>] "
-                    + "[-o <output directory> -a --progress]";
+                    + "[-o <output directory> -a -t <threads> --progress]";
             formatter.printHelp(
                     helpSyntax,
                     options);
@@ -479,8 +567,71 @@ public class Indexer {
             e.printStackTrace();
         }
 
+        // Number of indexing threads (0 = depending on the available cores)
+        if (threadsArg != null) {
+            try {
+                threads = Integer.parseInt(threadsArg.trim());
+            }
+            catch (NumberFormatException e) {
+                threads = -1;
+            }
+            if (threads < 0) {
+                log.error("--threads expects a number >= 0: " + threadsArg);
+                System.err.println("--threads expects a number >= 0: "
+                        + threadsArg);
+                return;
+            }
+            if (threads == 0) {
+                int cores = Runtime.getRuntime().availableProcessors();
+                threads = autoThreads(cores);
+                log.info("Using {} threads for {} available cores",
+                        threads, cores);
+            }
+        }
+
         // Load properties
-        Properties prop = KrillProperties.loadProperties(propFile);
+        Properties prop;
+        if (propFile == null) {
+            log.info("No configuration file given - using built-in defaults");
+            prop = KrillProperties.useBuiltInDefaults();
+        }
+        else {
+            prop = KrillProperties.loadProperties(propFile);
+            if (prop == null) {
+                log.error("Unable to load configuration file " + propFile);
+                System.err.println("Unable to load configuration file "
+                        + propFile);
+                return;
+            }
+        }
+
+        // The maximum text size given as an argument
+        // overrides the configuration
+        if (maxTextSizeArg != null) {
+            try {
+                int maxTextSize = Integer.parseInt(maxTextSizeArg.trim());
+                if (maxTextSize < DEFAULT_MAX_STRING_LEN) {
+                    log.warn("--maxTextSize is too small. Using default value: "
+                            + DEFAULT_MAX_STRING_LEN);
+                    maxTextSize = DEFAULT_MAX_STRING_LEN;
+                }
+                KrillProperties.maxTextSize = maxTextSize;
+            }
+            catch (NumberFormatException e) {
+                log.error("--maxTextSize expects a number: " + maxTextSizeArg);
+                System.err.println("--maxTextSize expects a number: "
+                        + maxTextSizeArg);
+                return;
+            }
+        }
+
+        // An output directory is required
+        if (path == null && prop.getProperty("krill.indexDir") == null) {
+            log.error("No output directory given");
+            System.err.println("No output directory given "
+                    + "(use -o or krill.indexDir in the configuration file)");
+            return;
+        }
 
         try {
             // Get indexer object
@@ -491,6 +642,37 @@ public class Indexer {
                 log.info("Setting max text length to " + KrillProperties.maxTextSize);
                 indexer.index.setMaxStringLength(KrillProperties.maxTextSize);
             }
+
+            // Concurrent indexing is only supported for plain additions,
+            // as upserts are neither atomic nor aware of concurrently
+            // added documents with the same text sigle
+            if (threads > 1 && !addInsteadOfUpsert) {
+                log.warn("Multiple threads require -a/--addInsteadofUpsert "
+                        + "- indexing with a single thread");
+                // Also shown with the default log level (error)
+                System.err.println("Warning: Multiple threads require "
+                        + "-a/--addInsteadofUpsert - indexing with a single thread");
+                threads = 1;
+            }
+
+            if (threads > 1) {
+                if (ramBufferMB <= 0)
+                    ramBufferMB = 64.0 * threads;
+                indexer.index.configureWriter(threads, ramBufferMB);
+
+                // Commit intervals count documents per thread,
+                // as every commit flushes the buffers of all threads
+                indexer.index.setAutoCommit(
+                        indexer.index.getAutoCommit() * threads);
+                indexer.commitCount *= threads;
+                log.info("Commit every {} documents", indexer.commitCount);
+                log.info("Indexing with {} threads", threads);
+                System.err.println("Indexing with " + threads + " threads");
+            }
+            else if (ramBufferMB > 0) {
+                indexer.index.configureWriter(1, ramBufferMB);
+            }
+            indexer.startWorkers(threads);
 
             // Initialize progress bar; total is computed instantly from compressed file sizes
             if (showProgress) {
@@ -523,6 +705,9 @@ public class Indexer {
                 }
             }
 
+            // Wait for all documents to be indexed
+            indexer.finishWorkers();
+
             if (deleteField != null && deleteValue != null) {
                 indexer.index.delDocs(deleteField, deleteValue);
             }
@@ -537,8 +722,8 @@ public class Indexer {
                 String message = "Added ";
                 if (!addInsteadOfUpsert)
                     message += "or updated ";
-                message += indexer.count + " file";
-                if (indexer.count > 1) {
+                message += indexer.count.get() + " file";
+                if (indexer.count.get() > 1) {
                     message += "s";
                 }
                 System.out.println(message + ".");
@@ -554,6 +739,23 @@ public class Indexer {
             e.printStackTrace();
         }
     }
+
+    /**
+     * Number of indexing threads to use for a number of available
+     * cores, when the number of threads is not given explicitly
+     * (-t 0).
+     * About a quarter of the cores is left for Lucene's merge
+     * threads (one per four indexing threads) and garbage
+     * collection.
+     *
+     * @param cores
+     *            Number of available cores.
+     * @return Number of indexing threads (at least 1).
+     */
+    public static int autoThreads (int cores) {
+        return Math.max(1, (cores * 3) / 4);
+    }
+
 
     public static long countTargetFiles (String[] inputPaths) {
         if (inputPaths == null)

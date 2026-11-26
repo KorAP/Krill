@@ -26,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.ids_mannheim.korap.index.Indexer;
+import de.ids_mannheim.korap.util.KrillProperties;
 
 /**
  * @author margaretha
@@ -100,11 +101,37 @@ public class TestIndexer {
 
 
     @Test
-    public void testMissingConfig () throws IOException {
+    public void testWithoutConfig () throws IOException {
+        // The configuration file is optional
         Indexer.main(new String[] { "-i", "src/test/resources/bzk",
-                                    "-o " + getTestOutputPath("test-index")});
+                                    "-o", getTestOutputPath("test-no-config-index")});
         logger.info(outputStream.toString());
-        assertEquals(true, outputStream.toString().startsWith(info));
+        assertTrue(outputStream.toString().startsWith("Added or updated 1 file."));
+    }
+
+    @Test
+    public void testNonexistentConfig () throws IOException {
+        Indexer.main(new String[] { "-c", "src/test/resources/nonexistent.properties",
+                                    "-i", "src/test/resources/bzk",
+                                    "-o", getTestOutputPath("test-nonexistent-config-index")});
+        assertEquals("", outputStream.toString());
+        assertTrue(!new File(getTestOutputPath("test-nonexistent-config-index")).exists());
+    }
+
+    @Test
+    public void testMissingOutputDirectory () throws IOException {
+        // Neither -o nor a configuration with krill.indexDir
+        Indexer.main(new String[] { "-i", "src/test/resources/bzk" });
+        assertEquals("", outputStream.toString());
+    }
+
+    @Test
+    public void testMaxTextSizeArgument () throws IOException {
+        Indexer.main(new String[] { "-i", "src/test/resources/bzk",
+                                    "--maxTextSize", "25000000",
+                                    "-o", getTestOutputPath("test-max-text-size-arg-index")});
+        assertTrue(outputStream.toString().startsWith("Added or updated 1 file."));
+        assertEquals(25000000, KrillProperties.maxTextSize);
     }
     
     @Test
@@ -123,7 +150,7 @@ public class TestIndexer {
                 "-o", getTestOutputPath("test-index2")
             });
         logger.info(outputStream.toString());
-        assertTrue(outputStream.toString().startsWith("Added 1 file."));
+        assertTrue(outputStream.toString().startsWith("Added or updated 1 file."));
     }
 
     @Test
@@ -314,6 +341,57 @@ public class TestIndexer {
 
         long invalidZip = Indexer.countTargetFiles(new String[] { "src/test/resources/nonexistent.zip" });
         assertEquals(0L, invalidZip);
+    }
+
+    @Test
+    public void testMultithreadedIndexing () throws IOException {
+        String input = "src/test/resources/wiki;"
+                + "src/test/resources/rei/rei_sample_krill.tar";
+        String singleDir = getTestOutputPath("test-single-thread-index");
+        String multiDir = getTestOutputPath("test-multi-thread-index");
+
+        Indexer.main(new String[] { "-c", "src/test/resources/krill.properties",
+                "-i", input, "-a", "-o", singleDir });
+        assertTrue(outputStream.toString().startsWith("Added 22 files."));
+        outputStream.reset();
+
+        Indexer.main(new String[] { "-c", "src/test/resources/krill.properties",
+                "-i", input, "-a", "-t", "4", "-o", multiDir });
+        assertTrue(outputStream.toString().startsWith("Added 22 files."));
+
+        KrillIndex single = new KrillIndex(Paths.get(singleDir));
+        KrillIndex multi = new KrillIndex(Paths.get(multiDir));
+        assertEquals(22, multi.numberOf("documents"));
+        for (String type : new String[] { "documents", "tokens", "sentences",
+                "paragraphs" }) {
+            assertEquals(type, single.numberOf(type), multi.numberOf(type));
+        }
+        single.close();
+        multi.close();
+    }
+
+    @Test
+    public void testAutoThreads () throws IOException {
+        // -t 0 uses about 75% of the available cores
+        assertEquals(1, Indexer.autoThreads(1));
+        assertEquals(1, Indexer.autoThreads(2));
+        assertEquals(3, Indexer.autoThreads(4));
+        assertEquals(9, Indexer.autoThreads(12));
+        assertEquals(96, Indexer.autoThreads(128));
+
+        Indexer.main(new String[] { "-i", "src/test/resources/wiki",
+                "-a", "-t", "0", "-o", getTestOutputPath("test-auto-thread-index") });
+        assertTrue(outputStream.toString().startsWith("Added 19 files."));
+    }
+
+    @Test
+    public void testInvalidThreads () throws IOException {
+        Indexer.main(new String[] { "-i", "src/test/resources/wiki",
+                "-a", "-t", "-2", "-o", getTestOutputPath("test-invalid-thread-index") });
+        assertEquals("", outputStream.toString());
+        Indexer.main(new String[] { "-i", "src/test/resources/wiki",
+                "-a", "-t", "many", "-o", getTestOutputPath("test-invalid-thread-index") });
+        assertEquals("", outputStream.toString());
     }
 
     @Test

@@ -3,6 +3,7 @@ package de.ids_mannheim.korap.index;
 import de.ids_mannheim.korap.util.CorpusDataException;
 import org.apache.lucene.util.BytesRef;
 import java.nio.ByteBuffer;
+import java.util.regex.Pattern;
 import java.nio.charset.StandardCharsets;
 
 import org.slf4j.Logger;
@@ -50,15 +51,21 @@ public class MultiTerm implements Comparable<MultiTerm> {
     private boolean storeOffsets = false;
     public BytesRef payload = null;
 
-    private static ByteBuffer bb = ByteBuffer.allocate(64);
-    private static String[] stringOffset;
 
-    private static short i, l;
 
     private static final int MAX_TERM_LENGTH = 1024;
     
     // This advices the java compiler to ignore all loggings
     public static final boolean DEBUG = false;
+    // Precompiled patterns (String.split() would recompile
+    // lookaround patterns for every term)
+    private static final Pattern PAYLOAD_SPLIT =
+            Pattern.compile("(?<!\\\\)\\$");
+    private static final Pattern PAYLOAD_TYPE_SPLIT =
+            Pattern.compile("((?=<)|(?<=>))(?!\\A)");
+    private static final Pattern OFFSET_SPLIT =
+            Pattern.compile("(?<!\\\\)\\#");
+
     private static final Logger log = LoggerFactory
             .getLogger(MultiTerm.class);
 
@@ -383,7 +390,7 @@ public class MultiTerm implements Comparable<MultiTerm> {
      * Deserialize MultiTerm from string representation.
      */
     private void _fromString (String term) throws CorpusDataException {
-        String[] termSurface = term.split("(?<!\\\\)\\$", 2);
+        String[] termSurface = PAYLOAD_SPLIT.split(term, 2);
 
         // Payload is given
         if (termSurface.length == 2) {
@@ -392,16 +399,17 @@ public class MultiTerm implements Comparable<MultiTerm> {
             // Payload has a type
             if (payloadStr.charAt(0) == '<' && payloadStr.charAt(2) == '>') {
 
-                // Rewind bytebuffer
-                bb.rewind();
+                // Local buffer (must not be shared, as terms
+                // may be parsed concurrently by multiple threads)
+                ByteBuffer bb = ByteBuffer.allocate(64);
 
                 // Split payload at type marker boundaries
-                String[] pls = payloadStr.split("((?=<)|(?<=>))(?!\\A)");
+                String[] pls = PAYLOAD_TYPE_SPLIT.split(payloadStr);
 
-                l = 0; // Bytearray length
+                short l = 0; // Bytearray length
 
                 try {
-                    for (i = 1; i < pls.length;) {
+                    for (int i = 1; i < pls.length;) {
                         // Resize the bytebuffer
                         if ((bb.capacity() - l) < 8) {
                             bb = ByteBuffer.allocate(bb.capacity() + 8)
@@ -461,7 +469,7 @@ public class MultiTerm implements Comparable<MultiTerm> {
         };
 
         // Parse offset information
-        stringOffset = termSurface[0].split("(?<!\\\\)\\#", 2);
+        String[] stringOffset = OFFSET_SPLIT.split(termSurface[0], 2);
 
         if (stringOffset.length == 2) {
 

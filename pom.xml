@@ -77,7 +77,7 @@
     <java.version>25</java.version>
     <jersey.version>4.0.3</jersey.version>
     <log4j.version>2.26.1</log4j.version>
-    <jackson.version>2.22.3</jackson.version>
+    <jackson.version>2.23.0</jackson.version>
     <jackson.mainversion>2.22</jackson.mainversion>
     <lucene.version>10.5.1</lucene.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -137,7 +137,7 @@
     <dependency>
       <groupId>org.xerial</groupId>
       <artifactId>sqlite-jdbc</artifactId>
-      <version>3.53.4.0</version>
+      <version>3.54.1.0</version>
     </dependency>
     
     <!-- Database Connection Pool Manager -->
@@ -191,7 +191,7 @@
     <dependency>
       <groupId>com.github.ben-manes.caffeine</groupId>
       <artifactId>caffeine</artifactId>
-      <version>3.3.0</version>
+      <version>3.3.1</version>
     </dependency>
 
     <!-- Jersey -->
@@ -388,7 +388,7 @@
         <plugin>
             <groupId>org.codehaus.mojo</groupId>
             <artifactId>exec-maven-plugin</artifactId>
-            <version>3.6.4</version>
+            <version>3.7.0</version>
             <executions>
                 <execution>
                     <goals>
