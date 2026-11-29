@@ -98,6 +98,19 @@ public class FieldDocument extends AbstractDocument {
 		Iterator<MetaField> fIter = mFields.iterator();
 		while (fIter.hasNext()) {
             MetaField mf = fIter.next();
+
+            // Lucene (since 9) requires the same structure of a field in all
+            // documents of an index, but corpora give tokenSource as a string
+            // (most), in their data (e.g. FOLK) or stored only.
+            // tokenSource is stored data and not meant to be searched; it is
+            // indexed only because existing Krill 1.0 indexes (DeReKo, DeLiKo)
+            // already have it indexed, so documents can still be added to them
+            if (mf.key.equals("tokenSource")) {
+                doc.add(new StringField(mf.key, mf.values.get(0),
+                        Field.Store.YES));
+                continue;
+            };
+
             switch (mf.type) {
 
             case "type:integer":
