@@ -1,12 +1,14 @@
 package de.ids_mannheim.korap.index;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.apache.lucene.codecs.CodecUtil;
+import org.apache.lucene.index.IndexFormatTooNewException;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
 import org.apache.lucene.store.IOContext;
@@ -22,16 +24,11 @@ import de.ids_mannheim.korap.response.Result;
 
 /**
  * An index written by an incompatible version of Krill (Lucene) is
- * reported with instructions instead of failing searches with a
- * NullPointerException.
+ * reported (to applications with getIndexFormatError, to users with an
+ * error) instead of failing searches with a NullPointerException.
  */
 @RunWith(JUnit4.class)
 public class TestIncompatibleIndex {
-
-    private static KrillIndex ki () throws Exception {
-        return new KrillIndex();
-    };
-
 
     // An index whose commit has the given format version
     private Path index (int format) throws Exception {
@@ -45,21 +42,25 @@ public class TestIncompatibleIndex {
     };
 
 
-    private void check (int format, String advice) throws Exception {
+    private void check (int format, Class<?> error) throws Exception {
         KrillIndex ki = new KrillIndex(this.index(format));
+        assertTrue(error.isInstance(ki.getIndexFormatError()));
         Result kr = new Krill(new QueryBuilder("tokens").seg("s:der"))
                 .apply(ki);
         assertEquals(kr.toJsonString(), 600, kr.getError(0).getCode());
         String msg = kr.toJsonString();
-        assertTrue(msg, msg.contains("Kustvakt cannot use the index"));
-        assertTrue(msg, msg.contains(
-                "this Kustvakt includes Krill " + ki().getVersion()));
-        assertTrue(msg, msg.contains(advice));
+        assertTrue(msg, msg.contains("contact the administrators"));
+    };
+
+
+    @Test
+    public void compatibleIndex () throws Exception {
+        assertNull(new KrillIndex().getIndexFormatError());
     };
 
 
     @Test
     public void tooNewIndex () throws Exception {
-        this.check(999, "Upgrade Kustvakt to a version with");
+        this.check(999, IndexFormatTooNewException.class);
     };
 };

@@ -181,6 +181,7 @@ public final class KrillIndex implements IndexInfo {
 
     // Why the index cannot be read by this version (see incompatible)
     private volatile String incompatible = null;
+    private volatile IOException indexFormatError = null;
     private volatile boolean writerOpen = false;
 
     // Writer tuning for concurrent bulk indexing (0 = Lucene defaults)
@@ -315,44 +316,39 @@ public final class KrillIndex implements IndexInfo {
                 ? ((FSDirectory) this.directory).getDirectory().toString()
                 : this.directory.toString();
         boolean first = this.incompatible == null;
-        // Written for Kustvakt administrators, the usual readers
         String self = "Krill " + this.version + " (Lucene " + Version.LATEST
                 + ")";
-        String indexer = "the Krill-Indexer of this Kustvakt (in its Docker"
-                + " image: docker run --rm -v <KorAP JSON sources>:/in"
-                + " -v <new index directory>:/out korap/kustvakt:<this"
-                + " version> Krill-Indexer.jar -i /in -o /out)";
-        String msg;
-        if (e instanceof IndexFormatTooNewException) {
-            String newer = Version.LATEST.major < 10
-                    ? "Krill 1.0 or later"
-                    : "a newer version of Krill";
-            msg = " was built for a Kustvakt with " + newer
-                    + (Version.LATEST.major < 10 ? " (Lucene 10)" : "")
-                    + ", but this Kustvakt includes " + self
-                    + ". Upgrade Kustvakt to a version with " + newer
-                    + " (see the Changes of Kustvakt), or rebuild the"
-                    + " index with " + indexer + ".";
-        }
-        else {
-            String older = Version.LATEST.major >= 10
-                    ? "Krill before 1.0 (e.g. Kustvakt 1.4)"
-                    : "an older version of Krill";
-            msg = " was built for a Kustvakt with " + older
-                    + (Version.LATEST.major >= 10 ? " (Lucene 5)" : "")
-                    + ", but this Kustvakt includes " + self
-                    + ". Rebuild the index with " + indexer
-                    + " (see \"Upgrading to Krill 1.0\" in the Readme of"
-                    + " Krill), or keep using a Kustvakt with " + older
-                    + ".";
-        };
-        this.incompatible = "Kustvakt cannot use the index in " + location
-                + ": it" + msg + " Cause: " + e.getMessage();
+        this.indexFormatError = e;
+        this.incompatible = "The index in " + location + " was built by "
+                + (e instanceof IndexFormatTooNewException ? "a newer"
+                        : "an older")
+                + ", incompatible version of Krill than " + self
+                + ". Use a version of Krill that can read it, or rebuild"
+                + " the index with the Krill-Indexer of " + self
+                + ". Krill 1.0 and later (Lucene 10) and earlier versions"
+                + " cannot read each other's indexes (see \"Upgrading to"
+                + " Krill 1.0\" in the Readme of Krill). Cause: "
+                + e.getMessage();
         // Searches retry to open the index, but log it only once
         if (first)
             log.error(this.incompatible);
     };
-    
+
+
+    /**
+     * The reason why the index cannot be read by this version of
+     * Krill: an {@link IndexFormatTooNewException} for an index
+     * written by a newer version of Krill (i.e. of Lucene), an
+     * {@link IndexFormatTooOldException} for an index written by an
+     * older one, or <tt>null</tt> if the format of the index is
+     * readable (or there is no index yet). Applications like
+     * Kustvakt use it to explain the problem in their own terms.
+     */
+    public IOException getIndexFormatError () {
+        return this.indexFormatError;
+    };
+
+
     /**
      * Get the version number of the index.
      * 
@@ -1639,8 +1635,13 @@ public final class KrillIndex implements IndexInfo {
         // Copy notification info
         kr.moveNotificationsFrom(ks);
 
+        // Users of search applications can not resolve it, the log
+        // explains it to the administrators
         if (this.incompatible != null && this.reader() == null) {
-            kr.addError(600, "Unable to read index", this.incompatible);
+            kr.addError(600, "Unable to read index",
+                    "The index cannot be read by this version of the"
+                            + " search engine. Please contact the"
+                            + " administrators of this service.");
             return kr;
         };
 
