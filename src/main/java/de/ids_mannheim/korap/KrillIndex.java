@@ -169,10 +169,10 @@ public final class KrillIndex implements IndexInfo {
     private String indexRevision;
     
     // Temp:
-    private IndexReader reader;
+    private volatile IndexReader reader;
 
     private volatile IndexWriter writer;
-    private boolean readerOpen = false;
+    private volatile boolean readerOpen = false;
     private volatile boolean writerOpen = false;
 
     // Writer tuning for concurrent bulk indexing (0 = Lucene defaults)
@@ -440,14 +440,21 @@ public final class KrillIndex implements IndexInfo {
 
 
     // Open index reader
-    private void openReader () {
+    // Synchronized: concurrent first searches would otherwise open (and
+    // leak) one reader each
+    private synchronized void openReader () {
         if (readerOpen) {
             return;
         };
 
         try {
             // open reader
-            this.reader = DirectoryReader.open(this.directory);
+            DirectoryReader r = DirectoryReader.open(this.directory);
+            // Lucene creates the reader context lazily and not
+            // thread-safely; concurrent searches would get different
+            // contexts, and weights do not fit the leaves of another one
+            r.getContext();
+            this.reader = r;
             readerOpen = true;
         }
 
@@ -463,7 +470,7 @@ public final class KrillIndex implements IndexInfo {
 
 
     // Close index reader
-    public void closeReader () throws IOException {
+    public synchronized void closeReader () throws IOException {
         if (readerOpen || this.reader != null) {
             this.reader.close();
             this.reader = null;

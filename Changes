@@ -1,3 +1,10 @@
+0.67.1 2026-11-29
+    - [bugfix] Open the index reader only once for concurrent first
+      searches (they opened and leaked one reader each) and create its
+      context before it is shared (concurrent searches could get
+      different contexts that do not fit their weights)
+      (kupietz; AI-assisted Claude Opus 5.5)
+
 0.67 2026-11-23
     - Note: Apart from dependency updates, this release only concerns
       indexing. The Krill-Indexer is much faster (multithreaded
