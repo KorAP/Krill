@@ -25,6 +25,11 @@ import org.apache.lucene.analysis.miscellaneous.PerFieldAnalyzerWrapper;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.index.ConcurrentMergeScheduler;
 import org.apache.lucene.index.DirectoryReader;
+import org.apache.lucene.index.IndexFormatTooNewException;
+import org.apache.lucene.index.IndexFormatTooOldException;
+import org.apache.lucene.index.SegmentInfos;
+import org.apache.lucene.store.FSDirectory;
+import org.apache.lucene.util.Version;
 import org.apache.lucene.index.DocsAndPositionsEnum;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
@@ -173,6 +178,9 @@ public final class KrillIndex implements IndexInfo {
 
     private volatile IndexWriter writer;
     private volatile boolean readerOpen = false;
+
+    // Why the index cannot be read by this version (see incompatible)
+    private volatile String incompatible = null;
     private volatile boolean writerOpen = false;
 
     // Writer tuning for concurrent bulk indexing (0 = Lucene defaults)
@@ -265,6 +273,7 @@ public final class KrillIndex implements IndexInfo {
      */
     public KrillIndex (Directory directory) throws IOException {
         this.directory = directory;
+        this.checkIndexFormat();
     };
 
 
@@ -278,6 +287,70 @@ public final class KrillIndex implements IndexInfo {
      */
     public KrillIndex (Path path) throws IOException {
         this.directory = new MMapDirectory(path);
+        this.checkIndexFormat();
+    };
+
+
+    /**
+     * Report an index written by an incompatible version of Krill
+     * (i.e. of Lucene) when the index is opened, not only with the
+     * first search.
+     */
+    private void checkIndexFormat () {
+        try {
+            SegmentInfos.readLatestCommit(this.directory);
+        }
+        catch (IndexFormatTooOldException | IndexFormatTooNewException e) {
+            this.incompatible(e);
+        }
+        catch (IOException e) {
+            // E.g. no index yet; reported when the reader is opened
+        };
+    };
+
+
+    // Explain how to resolve an incompatible index format
+    private void incompatible (IOException e) {
+        String location = this.directory instanceof FSDirectory
+                ? ((FSDirectory) this.directory).getDirectory().toString()
+                : this.directory.toString();
+        boolean first = this.incompatible == null;
+        // Written for Kustvakt administrators, the usual readers
+        String self = "Krill " + this.version + " (Lucene " + Version.LATEST
+                + ")";
+        String indexer = "the Krill-Indexer of this Kustvakt (in its Docker"
+                + " image: docker run --rm -v <KorAP JSON sources>:/in"
+                + " -v <new index directory>:/out korap/kustvakt:<this"
+                + " version> Krill-Indexer.jar -i /in -o /out)";
+        String msg;
+        if (e instanceof IndexFormatTooNewException) {
+            String newer = Version.LATEST.major < 10
+                    ? "Krill 1.0 or later"
+                    : "a newer version of Krill";
+            msg = " was built for a Kustvakt with " + newer
+                    + (Version.LATEST.major < 10 ? " (Lucene 10)" : "")
+                    + ", but this Kustvakt includes " + self
+                    + ". Upgrade Kustvakt to a version with " + newer
+                    + " (see the Changes of Kustvakt), or rebuild the"
+                    + " index with " + indexer + ".";
+        }
+        else {
+            String older = Version.LATEST.major >= 10
+                    ? "Krill before 1.0 (e.g. Kustvakt 1.4)"
+                    : "an older version of Krill";
+            msg = " was built for a Kustvakt with " + older
+                    + (Version.LATEST.major >= 10 ? " (Lucene 5)" : "")
+                    + ", but this Kustvakt includes " + self
+                    + ". Rebuild the index with " + indexer
+                    + " (see \"Upgrading to Krill 1.0\" in the Readme of"
+                    + " Krill), or keep using a Kustvakt with " + older
+                    + ".";
+        };
+        this.incompatible = "Kustvakt cannot use the index in " + location
+                + ": it" + msg + " Cause: " + e.getMessage();
+        // Searches retry to open the index, but log it only once
+        if (first)
+            log.error(this.incompatible);
     };
     
     /**
@@ -456,6 +529,10 @@ public final class KrillIndex implements IndexInfo {
             r.getContext();
             this.reader = r;
             readerOpen = true;
+        }
+
+        catch (IndexFormatTooOldException | IndexFormatTooNewException e) {
+            this.incompatible(e);
         }
 
         // Failed to open reader
@@ -1561,6 +1638,11 @@ public final class KrillIndex implements IndexInfo {
 
         // Copy notification info
         kr.moveNotificationsFrom(ks);
+
+        if (this.incompatible != null && this.reader() == null) {
+            kr.addError(600, "Unable to read index", this.incompatible);
+            return kr;
+        };
 
         // Set version info to result
         if (this.getVersion() != null)

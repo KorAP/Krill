@@ -4,6 +4,11 @@
       context before it is shared (concurrent searches could get
       different contexts that do not fit their weights)
       (kupietz; AI-assisted Claude Opus 5.5)
+    - [feature] Report an index written by an incompatible version of
+      Krill (e.g. by Krill 1.0 with Lucene 10) when it is opened and
+      with every search, with instructions, instead of failing
+      searches with a NullPointerException
+      (kupietz; AI-assisted Claude Opus 5.5)
 
 0.67 2026-11-23
     - Note: Apart from dependency updates, this release only concerns
