@@ -1,0 +1,4 @@
+clients	threads	queries	wall	throughput	median	p90	max
+32	1	128	38.5	3.32	4.7	12.1	20.3
+32	16	128	23.5	5.45	5.0	6.9	8.1
+32	48	128	15.8	8.12	3.6	4.5	5.6

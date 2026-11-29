@@ -1,0 +1,17 @@
+query	instance	seconds	totalResults	krill	timeExceeded	failed
+Schule	main	4.9	4613144	0.66	FALSE	FALSE
+Schule	test	15	4472869	1.0	FALSE	FALSE
+Wetter	test	12.7	1650104	1.0	FALSE	FALSE
+Wetter	main	5.2	1661694	0.66	FALSE	FALSE
+trotzdem	main	4.8	2202200	0.66	FALSE	FALSE
+trotzdem	test	13.4	2188318	1.0	FALSE	FALSE
+Polizei	test	1	8889730	1.0	FALSE	FALSE
+Polizei	main	5	8937849	0.66	FALSE	FALSE
+[tt/l=fahren]	main	5.2	9775596	0.66	FALSE	FALSE
+[tt/l=fahren]	test	1.1	9616949	1.0	FALSE	FALSE
+auf jeden Fall	test	0.4	771726	1.0	FALSE	FALSE
+auf jeden Fall	main	8.5	773341	0.66	FALSE	FALSE
+zum Beispiel	main	8.6	4501794	0.66	FALSE	FALSE
+zum Beispiel	test	0.4	4402750	1.0	FALSE	FALSE
+"[orth=""Energie.*""]"	test	1.4	6029469	1.0	FALSE	FALSE
+"[orth=""Energie.*""]"	main	120.2	0	NA	FALSE	TRUE

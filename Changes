@@ -34,6 +34,13 @@
     - [bugfix] Fix matches and payloads of span classes at document
       boundaries and after skipping
       (margaretha; AI-assisted Claude Opus 5.5)
+    - [performance] Count the matches of the remaining segments and
+      corpus statistics on several threads, configured with
+      krill.search.threads (default 1; 0 uses half of the cores)
+      (kupietz; AI-assisted Claude Opus 5.5)
+    - [bugfix] Create the SpanWeights of a search per search instead
+      of sharing them between concurrent searches of an index
+      (kupietz; AI-assisted Claude Opus 5.5)
 
 0.67.1 2026-11-29
     - [bugfix] Open the index reader only once for concurrent first

@@ -1,0 +1,17 @@
+query	instance	seconds	totalResults	krill	timeExceeded	failed
+Garten	main	4.8	1350928	0.66	FALSE	FALSE
+Garten	test	0.09	1317307	1.0	FALSE	FALSE
+Flughafen	test	0.06	1211222	1.0	FALSE	FALSE
+Flughafen	main	4.74	1258638	0.66	FALSE	FALSE
+allerdings	main	5.1	9043968	0.66	FALSE	FALSE
+allerdings	test	0.12	8842892	1.0	FALSE	FALSE
+Theater	test	0.07	2293418	1.0	FALSE	FALSE
+Theater	main	4.63	2393688	0.66	FALSE	FALSE
+[tt/l=bringen]	main	5.2	14940409	0.66	FALSE	FALSE
+[tt/l=bringen]	test	0.15	14713050	1.0	FALSE	FALSE
+unter anderem	test	0.29	5170634	1.0	FALSE	FALSE
+unter anderem	main	7.54	5418490	0.66	FALSE	FALSE
+in Zukunft	main	9.91	1263807	0.66	FALSE	FALSE
+in Zukunft	test	0.28	1258774	1.0	FALSE	FALSE
+"[orth=""Verkehrs.*""]"	test	1.14	5081871	1.0	FALSE	FALSE
+"[orth=""Verkehrs.*""]"	main	120.16	0	NA	FALSE	TRUE

@@ -36,6 +36,13 @@ public class KrillProperties {
      * 0 means the check is disabled.
      */
     public static long maxMemoryMB = 0;
+
+    /**
+     * Number of threads that count the matches and statistics of a
+     * search on several leaves in parallel (shared by all searches).
+     * 1 counts in the searching thread only.
+     */
+    public static int searchThreads = 1;
     
     public static boolean matchExpansionIncludeContextSize = false;
     
@@ -139,6 +146,7 @@ public class KrillProperties {
         String defaultSearchContextLength = prop.getProperty("krill.search.context.default");
         String maxTextSizeValue = prop.getProperty("krill.index.textSize.max");
         String maxMemoryMBValue = prop.getProperty("krill.search.memory.max");
+        String searchThreadsValue = prop.getProperty("krill.search.threads");
 
         try {
             if (maxTokenMatchSize != null) {
@@ -176,6 +184,11 @@ public class KrillProperties {
                 } else {
                     KrillProperties.maxMemoryMB = parsedMemoryMB;
                 }
+            }
+            if (searchThreadsValue != null) {
+                int t = Integer.parseInt(searchThreadsValue.trim());
+                KrillProperties.searchThreads = t > 0 ? t
+                        : Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
             }
             if (leftContextMaxShrink != null) {
                 if (leftContextMaxShrink.equals("max")) {
