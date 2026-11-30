@@ -101,6 +101,30 @@ public class TestKrillCollectionIndex {
 
 
     @Test
+    public void testIndexWithHyphenatedKeywords () throws IOException {
+        // Arbitrary type:keywords fields must not be split at hyphens
+        ki = new KrillIndex();
+        FieldDocument fd = new FieldDocument();
+        fd.addString("ID", "hyph-1");
+        fd.addKeywords("dmozDomain", "staat-gesellschaft freizeit-unterhaltung");
+        fd.addTV("tokens", "a", "[(0-1)s:a|_0$<i>0<i>1|-:t$<i>1]");
+        ki.addDoc(fd);
+        ki.commit();
+        CollectionBuilder cb = new CollectionBuilder();
+        KrillCollection kcn = new KrillCollection(ki);
+
+        kcn.fromBuilder(cb.term("dmozDomain", "staat-gesellschaft"));
+        assertEquals(1, kcn.docCount());
+        kcn.fromBuilder(cb.term("dmozDomain", "freizeit-unterhaltung"));
+        assertEquals(1, kcn.docCount());
+        kcn.fromBuilder(cb.term("dmozDomain", "staat"));
+        assertEquals(0, kcn.docCount());
+        kcn.fromBuilder(cb.re("dmozDomain", "staat-.*"));
+        assertEquals(1, kcn.docCount());
+    };
+
+
+    @Test
     public void testIndexWithCollectionBuilder () throws IOException {
         ki = new KrillIndex();
         ki.addDoc(createDoc1());
