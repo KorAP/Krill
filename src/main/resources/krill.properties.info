@@ -19,6 +19,11 @@ krill.index.textSize.max = 20000000
 # Maximum JVM heap memory used (in MB) before a search is aborted (0 = disabled)
 krill.search.memory.max = 0
 
+# Threads counting the matches of a search (once the page is full) and
+# corpus statistics on several segments in parallel, shared by all
+# searches (1 = in the searching thread only, 0 = half of the cores)
+krill.search.threads = 1
+
 # Token retrieval settings:
 #
 # krill.match.max.token = 5

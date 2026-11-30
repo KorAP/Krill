@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.zip.GZIPInputStream;
 
 import org.apache.commons.io.IOUtils;
@@ -34,6 +35,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.ids_mannheim.korap.collection.CollectionBuilder;
 import de.ids_mannheim.korap.response.Notifications;
 import de.ids_mannheim.korap.util.KrillProperties;
+import de.ids_mannheim.korap.util.LeafSum;
 import de.ids_mannheim.korap.util.QueryException;
 import de.ids_mannheim.korap.util.StatusCodes;
 
@@ -60,7 +62,6 @@ public final class KrillCollection extends Notifications implements IndexInfo {
     private JsonNode json;
     private final CollectionBuilder cb = new CollectionBuilder(this);
     private CollectionBuilder.Interface cbi;
-    private byte[] pl = new byte[4];
 
     private ObjectMapper mapper = new ObjectMapper();
     
@@ -539,7 +540,7 @@ public final class KrillCollection extends Notifications implements IndexInfo {
     /**
      * Serialize collection to a {@link Filter} object.
      */
-    public Filter toFilter () throws QueryException {
+    public synchronized Filter toFilter () throws QueryException {
         if (this.cbi == null)
 			return null;
 	
@@ -766,18 +767,16 @@ public final class KrillCollection extends Notifications implements IndexInfo {
 
         if (DEBUG) log.debug("Iterate for {}/{}", field, type);
 
-        long occurrences = 0;
+        // Collect the occurrences of all atomic readers; the counters
+        // add them up themselves, so the occurrences of the readers
+        // counted before a failure remain (see LeafSum#join)
+        LongAdder occurrences = new LongAdder();
         try {
-            // Iterate over all atomic readers and collect occurrences
-            for (LeafReaderContext atomic : this.index.reader().leaves()) {
-                Bits bits = this.bits(atomic);
-
-                if (DEBUG) log.debug("Final bits  {}", _bits(bits));
-
-                occurrences += this._numberOfAtomic(bits, atomic, term);
-                if (DEBUG) log.debug("Added up to {} for {}/{}", occurrences,
-                        field, type);
-            };
+            LeafSum.sum(this.index.reader().leaves(), 0, 0, () -> atomic -> {
+                occurrences.add(this._numberOfAtomic(this.bits(atomic),
+                        atomic, term));
+                return new long[0];
+            });
         }
 
         // Something went wrong
@@ -790,7 +789,7 @@ public final class KrillCollection extends Notifications implements IndexInfo {
             log.warn(e.getLocalizedMessage());
         };
 
-        return occurrences;
+        return occurrences.sum();
     };
 
 
@@ -838,16 +837,15 @@ public final class KrillCollection extends Notifications implements IndexInfo {
                     // Copy payload with the offset of the BytesRef
                     payload = docs.getPayload();
                     if (payload != null) {
-                        System.arraycopy(payload.bytes, payload.offset, pl, 0,
-                                4);
-
                         // Add payload as integer
-                        occurrences += ByteBuffer.wrap(pl).getInt();
+                        int value = ByteBuffer
+                                .wrap(payload.bytes, payload.offset, 4)
+                                .getInt();
+                        occurrences += value;
 
                         if (DEBUG) log.debug(
                                 "Value for {} incremented by {} to {} in {}",
-                                term, ByteBuffer.wrap(pl).getInt(), occurrences,
-                                docs.docID());
+                                term, value, occurrences, docs.docID());
                     };
                 };
 
@@ -875,13 +873,15 @@ public final class KrillCollection extends Notifications implements IndexInfo {
 
         // TODO: Caching!
 
-        long docCount = 0;
+        // Added up by the counters, see numberOf
+        LongAdder docCount = new LongAdder();
         try {
-            FixedBitSet bitset;
-            for (LeafReaderContext atomic : this.index.reader().leaves()) {
-                if ((bitset = this.bits(atomic)) != null)
-                    docCount += bitset.cardinality();
-            };
+            LeafSum.sum(this.index.reader().leaves(), 0, 0, () -> atomic -> {
+                FixedBitSet bitset = this.bits(atomic);
+                if (bitset != null)
+                    docCount.add(bitset.cardinality());
+                return new long[0];
+            });
         }
         catch (IOException e) {
             log.warn(e.getLocalizedMessage());
@@ -889,7 +889,7 @@ public final class KrillCollection extends Notifications implements IndexInfo {
         catch (QueryException e) {
             log.warn(e.getLocalizedMessage());
         };
-        return docCount;
+        return docCount.sum();
     };
 
 

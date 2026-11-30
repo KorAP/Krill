@@ -14,7 +14,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
@@ -86,6 +88,7 @@ import de.ids_mannheim.korap.util.Fingerprinter;
 import de.ids_mannheim.korap.util.KrillDate;
 import de.ids_mannheim.korap.util.KrillProperties;
 import de.ids_mannheim.korap.util.QueryException;
+import de.ids_mannheim.korap.util.LeafSum;
 
 import static com.fasterxml.jackson.core.StreamReadConstraints.DEFAULT_MAX_STRING_LEN;
 
@@ -1706,6 +1709,9 @@ public final class KrillIndex implements IndexInfo {
 
         int fromCache = 0;
 
+        // Set by parallel counters on timeout or memory limit
+        final AtomicBoolean exceeded = new AtomicBoolean();
+
         try {
             // Rewrite query (for regex and wildcard queries)
             // Revise!
@@ -1729,9 +1735,10 @@ public final class KrillIndex implements IndexInfo {
             };
 
             PrelimCacheKey prelim = new PrelimCacheKey(qHash, collHash, itemsPerResource);
-            
-            // Todo: run this in a separated thread
-            for (LeafReaderContext atomic : this.reader().leaves()) {
+
+            final List<LeafReaderContext> leaves = this.reader().leaves();
+            for (int leaf = 0; leaf < leaves.size(); leaf++) {
+                final LeafReaderContext atomic = leaves.get(leaf);
 
                 int oldLocalDocID = -1;
 
@@ -1953,6 +1960,20 @@ public final class KrillIndex implements IndexInfo {
                     atomicMatches.add(match);
                 };
 
+                // The page is full: count the matches of the remaining
+                // leaves in parallel, while this thread counts the
+                // rest of this leaf
+                LeafSum rest = null;
+                if (!cutoff && !stopSearching && i >= hits && limit <= 0
+                        && KrillProperties.searchThreads > 1
+                        && leaf + 1 < leaves.size()) {
+                    rest = LeafSum.start(leaves, leaf + 1, 2,
+                            matchCounters(query, collection, prelim,
+                                    itemsPerResource, tthread, timeout,
+                                    exceeded),
+                            exceeded);
+                };
+
                 // Can be disabled TEMPORARILY
                 while (!cutoff && !stopSearching && spans.next()) {
 
@@ -2035,6 +2056,21 @@ public final class KrillIndex implements IndexInfo {
                 };
                 
                 atomicMatches.clear();
+
+                if (rest != null) {
+                    if (stopSearching)
+                        exceeded.set(true);
+                    long[] counted = rest.join();
+                    i += counted[0];
+                    j += counted[1];
+                    if (exceeded.get() && !stopSearching) {
+                        if (tthread.getTime() > timeout)
+                            kr.setTimeExceeded(true);
+                        else
+                            kr.setMemoryExceeded(true);
+                    };
+                    break;
+                };
             };
 
             if (itemsPerResource > 0)
@@ -2069,6 +2105,9 @@ public final class KrillIndex implements IndexInfo {
         if (fromCache > 0)
             kr.addMessage(0, "Some results were cached", String.valueOf(fromCache));
 
+        // Stop parallel counters left after an error
+        exceeded.set(true);
+
         // Stop timer thread
         tthread.stopTimer();
 
@@ -2076,6 +2115,72 @@ public final class KrillIndex implements IndexInfo {
         kr.setBenchmark(t1, System.nanoTime());
 
         return kr;
+    };
+
+
+    /**
+     * Counters of the matches and matching documents of a query in a
+     * leaf, counted the way {@link #search} counts them after the
+     * page is full. Counts of complete leaves are cached. On timeout
+     * or memory limit, <tt>exceeded</tt> is set and the partial
+     * count is returned.
+     */
+    private Supplier<LeafSum.Counter> matchCounters (final SpanQuery query,
+            final KrillCollection collection, final PrelimCacheKey prelim,
+            final short itemsPerResource, final TimeOutThread tthread,
+            final long timeout, final AtomicBoolean exceeded) {
+        return () -> {
+            // Term contexts are not thread-safe: one map per worker
+            final Map<Term, TermContext> contexts = new HashMap<>();
+            return atomic -> {
+                SearchCacheKey key = new SearchCacheKey(prelim, atomic.reader()
+                        .getCombinedCoreAndDeletesKey().toString());
+                SearchCacheValue cached = searchCache.getIfPresent(key);
+                if (cached != null)
+                    return new long[] { cached.matchCount,
+                            cached.matchDocCount };
+
+                long matches = 0, docs = 0;
+                final FixedBitSet bitset = collection.bits(atomic);
+                if (bitset.nextSetBit(0) != DocIdSetIterator.NO_MORE_DOCS) {
+                    final Spans spans = query.getSpans(atomic, (Bits) bitset,
+                            contexts);
+                    int oldLocalDocID = -1, counter = 0;
+                    while (spans.next()) {
+                        if (exceeded.get() || tthread.getTime() > timeout
+                                || isMemoryExceeded(
+                                        KrillProperties.maxMemoryMB)) {
+                            exceeded.set(true);
+                            return new long[] { matches, docs };
+                        };
+                        counter++;
+                        int localDocID = spans.doc();
+                        if (localDocID == DocIdSetIterator.NO_MORE_DOCS)
+                            break;
+                        if (localDocID == oldLocalDocID
+                                || oldLocalDocID == -1) {
+                            if (localDocID == -1)
+                                break;
+                            if (itemsPerResource > 0
+                                    && counter > itemsPerResource) {
+                                if (!spans.skipTo(localDocID + 1))
+                                    break;
+                                counter = 1;
+                                localDocID = spans.doc();
+                            };
+                        }
+                        else
+                            counter = 1;
+                        if (counter == 1)
+                            docs++;
+                        oldLocalDocID = localDocID;
+                        matches++;
+                    };
+                };
+                searchCache.put(key, new SearchCacheValue(matches, docs));
+                return new long[] { matches, docs };
+            };
+        };
     };
 
     public MetaFields getFields (String textSigle) {
