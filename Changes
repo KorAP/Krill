@@ -1,3 +1,9 @@
+0.67.2 2026-11-30
+    - [bugfix] Count the matching texts in every segment; with
+      itemsPerResource, the first matching text of every segment
+      after the first one was skipped
+      (margaretha; AI-assisted Claude Opus 5.5; backported by kupietz)
+
 0.67.1 2026-11-29
     - [bugfix] Open the index reader only once for concurrent first
       searches (they opened and leaked one reader each) and create its
