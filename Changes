@@ -3,6 +3,12 @@
       corpus statistics on several threads, configured with
       krill.search.threads (default 1; 0 uses half of the cores)
       (kupietz; AI-assisted Claude Opus 5.5)
+    - [bugfix] Split all type:keywords fields at whitespace only;
+      fields not named textClass, keywords or foundries (e.g.
+      dmozDomain) were also split at hyphens, so e.g.
+      dmozDomain = "staat-gesellschaft" found no texts; indexes
+      with such fields must be rebuilt
+      (kupietz; AI-assisted Claude Opus 5.5)
     - [bugfix] Count the matching texts in every segment; with
       itemsPerResource, the first matching text of every segment
       after the first one was skipped

@@ -27,6 +27,7 @@ import org.apache.lucene.document.FieldType;
 import org.apache.lucene.index.IndexOptions;
 
 import org.apache.lucene.analysis.TokenStream;
+import org.apache.lucene.analysis.Analyzer;
 
 import java.util.*;
 import java.io.StringReader;
@@ -71,6 +72,7 @@ public class FieldDocument extends AbstractDocument {
     public Document doc = new Document();
     private FieldType tvField = new FieldType(TextField.TYPE_STORED);
     private FieldType tvNoField = new FieldType(TextField.TYPE_NOT_STORED);
+    private static final Analyzer KEYWORD_ANALYZER = new KeywordAnalyzer();
     private FieldType keywordField = new FieldType(TextField.TYPE_STORED);
     
     {
@@ -134,12 +136,20 @@ public class FieldDocument extends AbstractDocument {
                 break;
 
             case "type:keywords":
+                // Split keywords at whitespace only, independent of the
+                // writer's per-field analyzers (which would split at hyphens)
                 doc.add(
                     new Field(
                         mf.key,
                         String.join(" ", mf.values),
                         keywordField
-                        )
+                        ) {
+                        @Override
+                        public TokenStream tokenStream (Analyzer analyzer,
+                                TokenStream reuse) throws IOException {
+                            return super.tokenStream(KEYWORD_ANALYZER, reuse);
+                        }
+                    }
                     );
                 break;
             
