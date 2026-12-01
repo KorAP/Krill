@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -1239,6 +1240,13 @@ public final class KrillIndex implements IndexInfo {
         if (match.getStartPos() == -1)
             return match;
 
+        // A token response for a selected span layer also includes indexed
+        // ranges. The HTML annotation format does not distinguish spans from
+        // token annotations and omits spans crossing the snippet boundary.
+        boolean spanView = includeTokens && !includeSnippets && includeSpans
+                && foundry != null && !foundry.isEmpty()
+                && layer != null && layer.size() == 1;
+
         if (includeTokens)
             match.hasTokens = true;
 
@@ -1281,7 +1289,7 @@ public final class KrillIndex implements IndexInfo {
         CompiledAutomaton fst = null;
         ByteBuffer bbTerm = ByteBuffer.allocate(32);
 
-        if (info) {
+        if (info || spanView) {
             /* Create an automaton for prefixed terms of interest.
              * You can define the necessary foundry, the necessary layer,
              * in case the foundry is given, and if span annotations
@@ -1294,7 +1302,9 @@ public final class KrillIndex implements IndexInfo {
             Iterator<String> iter;
             int i = 0;
 
-            if (includeSpans)
+            if (spanView)
+                regex.append("\"<>:\"");
+            else if (includeSpans)
                 regex.append("((\">\"|\"<\"\">\")\":\")?");
 
             // There is a foundry given
@@ -1355,7 +1365,7 @@ public final class KrillIndex implements IndexInfo {
                 // No foundries - no spans
                 regex.append("([^-is<>]|[-is>][^:]|<[^:>])");
             };
-            regex.append("(.){1,}|_[0-9]+");
+            regex.append(spanView ? ".+" : "(.){1,}|_[0-9]+");
 
             if (DEBUG)
                 log.trace("The final regexString is {}", regex.toString());
@@ -1419,6 +1429,10 @@ public final class KrillIndex implements IndexInfo {
                 match.setPositionsToOffset(pto);
                 match.setLocalDocID(localDocID);
                 match.populateDocument(doc, field, (List<String>) fields);
+
+                if (spanView && docTerms != null) {
+                    collectSpanView(match, docTerms.intersect(fst, null));
+                }
                 if (DEBUG)
                     log.trace("The document has the id '{}' or the sigle '{}'",
                             match.getDocID(), match.getTextSigle());
@@ -1567,6 +1581,43 @@ public final class KrillIndex implements IndexInfo {
 
         return match;
     };
+
+    private void collectSpanView (Match match, TermsEnum terms) throws IOException {
+        int[] context = match.spanViewContext();
+        Set<String> layers = new TreeSet<>();
+        List<TermInfo> spans = new ArrayList<>();
+        PostingsEnum docs = null;
+        ByteBuffer payload = ByteBuffer.allocate(32);
+
+        while (terms.next() != null) {
+            String term = terms.term().utf8ToString();
+            int separator = term.indexOf(':', 3);
+            if (separator == -1)
+                continue;
+
+            String layer = term.substring(3, separator);
+            layers.add(layer.contains("/") ? layer : "base/" + layer);
+            docs = terms.postings(docs, PostingsEnum.PAYLOADS);
+            if (docs == null || docs.nextDoc() == DocIdSetIterator.NO_MORE_DOCS)
+                continue;
+
+            for (int i = 0; i < docs.freq(); i++) {
+                int position = docs.nextPosition();
+                if (position >= context[1])
+                    break;
+                BytesRef value = docs.getPayload();
+                if (value == null || value.length < 13 || value.length > payload.capacity())
+                    continue;
+
+                payload.clear();
+                payload.put(value.bytes, value.offset, value.length);
+                TermInfo span = new TermInfo(term, position, payload).analyze();
+                if (span.getEndPos() >= context[0] && span.getType().equals("span"))
+                    spans.add(span);
+            }
+        }
+        match.setSpanView(context, layers, spans);
+    }
 
 
     /**
