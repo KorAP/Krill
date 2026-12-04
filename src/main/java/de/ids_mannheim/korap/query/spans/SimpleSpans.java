@@ -3,13 +3,14 @@ package de.ids_mannheim.korap.query.spans;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,15 +23,15 @@ import de.ids_mannheim.korap.query.SimpleSpanQuery;
  * 
  * @author margaretha
  */
-public abstract class SimpleSpans extends Spans {
-    protected final Logger log = LoggerFactory.getLogger(SimpleSpans.class);
+public abstract class SimpleSpans extends KrillSpans {
+    protected static final Logger log = LoggerFactory.getLogger(SimpleSpans.class);
     private SimpleSpanQuery query;
     protected boolean isStartEnumeration;
     protected boolean collectPayloads;
 
     protected boolean hasMoreSpans;
     // Enumeration of Spans
-    protected Spans firstSpans, secondSpans;
+    protected KrillSpans firstSpans, secondSpans;
 
     protected int matchDocNumber, matchStartPosition, matchEndPosition;
     protected Collection<byte[]> matchPayload;
@@ -53,7 +54,7 @@ public abstract class SimpleSpans extends Spans {
 
     public SimpleSpans (SimpleSpanQuery simpleSpanQuery,
                         LeafReaderContext context, Bits acceptDocs,
-                        Map<Term, TermContext> termContexts)
+                        SpanWeights weights)
             throws IOException {
         this();
         query = simpleSpanQuery;
@@ -61,79 +62,199 @@ public abstract class SimpleSpans extends Spans {
         // Get the enumeration of the two spans to match
         SpanQuery sq;
         if ((sq = simpleSpanQuery.getFirstClause()) != null)
-            firstSpans = sq.getSpans(context, acceptDocs, termContexts);
+            firstSpans = weights.getSpans(sq, context, acceptDocs);
 
         if ((sq = simpleSpanQuery.getSecondClause()) != null)
-            secondSpans = sq.getSpans(context, acceptDocs, termContexts);
+            secondSpans = weights.getSpans(sq, context, acceptDocs);
 
     }
 
 
+    // ------------------------------------------------------------
+    // Iterator API for classes finding their matches "document by
+    // document"
+    //
+    // A class that implements nextMatchInDocument() gets the whole
+    // iterator API from here. Its matching logic only ever sees the positions
+    // of its driving child spans (see driver()) in the current
+    // document, and moves that child with nextInDocument(). Classes
+    // that implement the iterator API completely by themselves
+    // override these methods.
+    // ------------------------------------------------------------
+
+    // The first match of the current document was found by
+    // nextDoc() or advance(), but not returned yet by
+    // nextStartPosition()
+    private boolean firstMatchPending = false;
+
+
     /**
-     * If the current x and y are not in the same document, to skip
-     * the
-     * span with the smaller document number, to the same OR a greater
-     * document number than, the document number of the other span. Do
-     * this until the x and the y are in the same doc, OR until the
-     * last
-     * document.
+     * The child spans that drive the iteration over the documents.
      * 
-     * @return true iff such a document exists.
+     * @return the first child spans by default.
      */
-    protected boolean ensureSameDoc (Spans x, Spans y) throws IOException {
-        while (hasMoreSpans && x.doc() != y.doc()) {
-            if (x.doc() < y.doc()) {
-                if (!x.skipTo(y.doc())) {
-                    hasMoreSpans = false;
-                    return false;
-                }
-            }
-            else {
-                if (!y.skipTo(x.doc())) {
-                    hasMoreSpans = false;
-                    return false;
-                }
-            }
-        }
-        return true;
+    protected KrillSpans driver () {
+        return firstSpans;
     }
 
 
     /**
-     * Find the same doc shared by element, firstspan and secondspan.
+     * Further operands that have to be in the same document as the
+     * driver for the document to have a match at all. Before a
+     * document is searched for matches, they are moved to the
+     * document of the driver (and the driver to theirs, if they are
+     * ahead), see {@link #alignOperands(int)}. They are not moved
+     * to a position in the document - see {@link #startDocument()}.
      * 
-     * @return true iff such a doc is found.
+     * @return no further operands by default.
      */
-    protected boolean findSameDoc (Spans x, Spans y, Spans e)
-            throws IOException {
+    protected List<? extends KrillSpans> requiredOperands () {
+        return Collections.emptyList();
+    }
 
-        while (hasMoreSpans) {
-            if (ensureSameDoc(x, y) && e.doc() == x.doc()) {
-                return true;
-            }
-            if (!ensureSameDoc(e, y)) {
-                return false;
+
+    /**
+     * Move the driver and all required operands to the next document
+     * all of them have, starting with the document the driver is in.
+     * 
+     * @param doc
+     *            The document the driver is in.
+     * @return The common document, or NO_MORE_DOCS.
+     */
+    private int alignOperands (int doc) throws IOException {
+        boolean aligned = false;
+        while (doc != NO_MORE_DOCS && !aligned) {
+            aligned = true;
+            for (KrillSpans operand : requiredOperands()) {
+                int operandDoc = operand.docID();
+                if (operandDoc < doc)
+                    operandDoc = operand.advance(doc);
+                if (operandDoc == NO_MORE_DOCS)
+                    return NO_MORE_DOCS;
+                if (operandDoc > doc) {
+                    doc = driver().advance(operandDoc);
+                    aligned = false;
+                    break;
+                };
             };
-        }
-        return false;
+        };
+        return doc;
+    }
+
+
+    /**
+     * Called whenever a new document is entered - after the driver
+     * was moved to its first position in the document, and before
+     * the first match is searched. Classes reset the state they keep
+     * per document here.
+     */
+    protected void startDocument () throws IOException {}
+
+
+    /**
+     * Find the next match in the current document and set the match
+     * properties (start and end position, payload, ...).
+     * When this is called, the driver is positioned on its next
+     * unprocessed position in the document if
+     * <tt>hasMoreSpans</tt> is true.
+     * 
+     * @return <tt>true</tt> if a match was found, <tt>false</tt>
+     *         if the document has no more matches.
+     */
+    protected boolean nextMatchInDocument () throws IOException {
+        throw new UnsupportedOperationException(getClass().getName()
+                + " has to implement nextMatchInDocument()");
+    }
+
+
+    /**
+     * Move the given child spans to their next position in the
+     * current document.
+     * 
+     * @return <tt>true</tt> if there is such a position.
+     */
+    protected static boolean nextInDocument (KrillSpans spans)
+            throws IOException {
+        return spans.nextStartPosition() != NO_MORE_POSITIONS;
     }
 
 
     @Override
-    public int doc () {
+    public int docID () {
         return matchDocNumber;
     }
 
 
     @Override
-    public int start () {
-        return matchStartPosition;
+    public int nextDoc () throws IOException {
+        if (matchDocNumber == NO_MORE_DOCS)
+            return NO_MORE_DOCS;
+        return this.toDocumentWithMatch(driver().nextDoc());
     }
 
 
     @Override
-    public int end () {
-        return matchEndPosition;
+    public int advance (int target) throws IOException {
+        if (matchDocNumber == NO_MORE_DOCS)
+            return NO_MORE_DOCS;
+        return this.toDocumentWithMatch(driver().advance(target));
+    }
+
+
+    // Starting with the given document, find the first document
+    // with a match, and keep that match for nextStartPosition()
+    private int toDocumentWithMatch (int doc) throws IOException {
+        isStartEnumeration = false;
+        firstMatchPending = false;
+        while ((doc = alignOperands(doc)) != NO_MORE_DOCS) {
+            matchDocNumber = doc;
+            hasMoreSpans = nextInDocument(driver());
+            startDocument();
+            if (this.nextMatchInDocument()) {
+                matchDocNumber = doc;
+                firstMatchPending = true;
+                return doc;
+            };
+            doc = driver().nextDoc();
+        };
+        hasMoreSpans = false;
+        matchDocNumber = NO_MORE_DOCS;
+        matchStartPosition = NO_MORE_POSITIONS;
+        matchEndPosition = NO_MORE_POSITIONS;
+        return NO_MORE_DOCS;
+    }
+
+
+    @Override
+    public int nextStartPosition () throws IOException {
+
+        if (firstMatchPending) {
+            firstMatchPending = false;
+            return matchStartPosition;
+        };
+
+        if (matchDocNumber == -1 || matchDocNumber == NO_MORE_DOCS)
+            return NO_MORE_POSITIONS;
+
+        if (matchStartPosition != NO_MORE_POSITIONS
+                && this.nextMatchInDocument())
+            return matchStartPosition;
+
+        matchStartPosition = NO_MORE_POSITIONS;
+        matchEndPosition = NO_MORE_POSITIONS;
+        return NO_MORE_POSITIONS;
+    }
+
+
+    @Override
+    public int startPosition () {
+        return firstMatchPending ? -1 : matchStartPosition;
+    }
+
+
+    @Override
+    public int endPosition () {
+        return firstMatchPending ? -1 : matchEndPosition;
     }
 
 
@@ -153,7 +274,7 @@ public abstract class SimpleSpans extends Spans {
     public String toString () {
         return getClass().getName() + "(" + query.toString() + ")@"
                 + (isStartEnumeration ? "START"
-                        : (hasMoreSpans ? (doc() + ":" + start() + "-" + end())
+                        : (hasMoreSpans ? (docID() + ":" + startPosition() + "-" + endPosition())
                                 : "END"));
     }
 

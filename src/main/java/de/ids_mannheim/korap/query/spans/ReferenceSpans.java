@@ -7,7 +7,6 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanReferenceQuery;
@@ -26,25 +25,25 @@ public class ReferenceSpans extends SimpleSpans {
 
 
     public ReferenceSpans (SpanReferenceQuery query, LeafReaderContext context,
-                           Bits acceptDocs, Map<Term, TermContext> termContexts)
+                           Bits acceptDocs, SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
         this.classNum = query.getClassNum();
-        hasMoreSpans = firstSpans.next();
     }
 
 
+
     @Override
-    public boolean next () throws IOException {
+    protected boolean nextMatchInDocument () throws IOException {
         while (hasMoreSpans) {
             if (hasSameClassPosition()) {
-                matchStartPosition = firstSpans.start();
-                matchEndPosition = firstSpans.end();
-                matchDocNumber = firstSpans.doc();
-                hasMoreSpans = firstSpans.next();
+                matchStartPosition = firstSpans.startPosition();
+                matchEndPosition = firstSpans.endPosition();
+                matchDocNumber = firstSpans.docID();
+                hasMoreSpans = nextInDocument(firstSpans);
                 return true;
             }
-            hasMoreSpans = firstSpans.next();
+            hasMoreSpans = nextInDocument(firstSpans);
         }
         return false;
     }
@@ -91,17 +90,6 @@ public class ReferenceSpans extends SimpleSpans {
         return match;
     }
 
-
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (hasMoreSpans && (firstSpans.doc() < target)) {
-            if (!firstSpans.skipTo(target)) {
-                hasMoreSpans = false;
-                return false;
-            }
-        }
-        return next();
-    }
 
 
     @Override

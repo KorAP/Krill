@@ -11,9 +11,9 @@ import java.util.List;
 
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.WildcardQuery;
-import org.apache.lucene.search.spans.SpanMultiTermQueryWrapper;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.SpanTermQuery;
+import org.apache.lucene.queries.spans.SpanMultiTermQueryWrapper;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanTermQuery;
 import org.apache.lucene.store.MMapDirectory;
 import org.junit.Test;
 
@@ -182,7 +182,7 @@ public class TestSampleIndex {
                 .getFile());
         krill = new Krill(json);
         assertEquals(
-            "QueryWrapperFilter(availability:/QAO.*/)",
+            "availability:/QAO.*/",
             krill.getCollection().toString());
         kr = krill.apply(sample);
         assertEquals(4, kr.getMatches().size());

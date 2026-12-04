@@ -5,11 +5,9 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.ToStringUtils;
 
 import de.ids_mannheim.korap.query.spans.DistanceExclusionSpans;
 import de.ids_mannheim.korap.query.spans.ElementDistanceExclusionSpans;
@@ -17,6 +15,7 @@ import de.ids_mannheim.korap.query.spans.ElementDistanceSpans;
 import de.ids_mannheim.korap.query.spans.TokenDistanceSpans;
 import de.ids_mannheim.korap.query.spans.UnorderedElementDistanceSpans;
 import de.ids_mannheim.korap.query.spans.UnorderedTokenDistanceSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * SpanDistanceQuery calculates the distance between two spans and
@@ -184,7 +183,6 @@ public class SpanDistanceQuery extends SimpleSpanQuery {
         sb.append("], ");
         sb.append(isOrdered ? "ordered, " : "notOrdered, ");
         sb.append(exclusion ? "excluded)])" : "notExcluded)])");
-        sb.append(ToStringUtils.boost(getBoost()));
         return sb.toString();
     }
 
@@ -192,45 +190,44 @@ public class SpanDistanceQuery extends SimpleSpanQuery {
     @Override
     public SpanDistanceQuery clone () {
         SpanDistanceQuery spanDistanceQuery = new SpanDistanceQuery(
-                (SpanQuery) firstClause.clone(),
-                (SpanQuery) secondClause.clone(), this.constraint,
+                (SpanQuery) cloneClause(firstClause),
+                (SpanQuery) cloneClause(secondClause), this.constraint,
                 this.collectPayloads);
 
         if (this.elementQuery != null) {
             spanDistanceQuery.setElementQuery(this.elementQuery);
         }
-        spanDistanceQuery.setBoost(getBoost());
         return spanDistanceQuery;
     }
 
 
     @Override
     public Spans getSpans (LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
+            SpanWeights weights) throws IOException {
 
         if (this.elementQuery != null) {
             if (isExclusion()) {
                 return new ElementDistanceExclusionSpans(this, context,
-                        acceptDocs, termContexts);
+                        acceptDocs, weights);
             }
             else if (isOrdered) {
                 return new ElementDistanceSpans(this, context, acceptDocs,
-                        termContexts);
+                        weights);
             }
             return new UnorderedElementDistanceSpans(this, context, acceptDocs,
-                    termContexts);
+                    weights);
 
         }
         else if (isExclusion()) {
             return new DistanceExclusionSpans(this, context, acceptDocs,
-                    termContexts);
+                    weights);
         }
         else if (isOrdered) {
             return new TokenDistanceSpans(this, context, acceptDocs,
-                    termContexts);
+                    weights);
         }
         return new UnorderedTokenDistanceSpans(this, context, acceptDocs,
-                termContexts);
+                weights);
     }
 
 

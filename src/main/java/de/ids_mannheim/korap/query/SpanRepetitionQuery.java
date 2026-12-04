@@ -5,13 +5,12 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.ToStringUtils;
 
 import de.ids_mannheim.korap.query.spans.RepetitionSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * SpanRepetitionQuery means that the given SpanQuery must appears
@@ -80,17 +79,16 @@ public class SpanRepetitionQuery extends SimpleSpanQuery {
     @Override
     public SimpleSpanQuery clone () {
         SpanRepetitionQuery sq = new SpanRepetitionQuery(
-                (SpanQuery) this.firstClause.clone(), this.min, this.max,
+                (SpanQuery) cloneClause(this.firstClause), this.min, this.max,
                 this.collectPayloads);
-        sq.setBoost(getBoost());
         return sq;
     }
 
 
     @Override
     public Spans getSpans (LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
-        return new RepetitionSpans(this, context, acceptDocs, termContexts);
+            SpanWeights weights) throws IOException {
+        return new RepetitionSpans(this, context, acceptDocs, weights);
     }
 
 
@@ -104,7 +102,6 @@ public class SpanRepetitionQuery extends SimpleSpanQuery {
         sb.append(",");
         sb.append(max);
         sb.append("})");
-        sb.append(ToStringUtils.boost(getBoost()));
         return sb.toString();
     }
 

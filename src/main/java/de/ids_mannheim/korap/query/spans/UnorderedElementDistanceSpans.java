@@ -2,6 +2,7 @@ package de.ids_mannheim.korap.query.spans;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -10,8 +11,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanDistanceQuery;
@@ -27,7 +27,7 @@ import de.ids_mannheim.korap.query.SpanDistanceQuery;
  */
 public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
 
-    private Spans elements;
+    private KrillSpans elements;
     private boolean hasMoreElements;
     private int elementPosition;
 
@@ -35,7 +35,7 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
     // target span
     private List<CandidateSpan> elementList;
 
-    private Logger log = LogManager.getLogger(UnorderedElementDistanceSpans.class);
+    private static final Logger log = LogManager.getLogger(UnorderedElementDistanceSpans.class);
     boolean DEBUG = false;
 
     /**
@@ -46,20 +46,33 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
      *            a SpanDistanceQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public UnorderedElementDistanceSpans (SpanDistanceQuery query,
                                           LeafReaderContext context,
                                           Bits acceptDocs,
-                                          Map<Term, TermContext> termContexts)
+                                          SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
-        elements = query.getElementQuery().getSpans(context, acceptDocs,
-                termContexts);
-        hasMoreElements = elements.next();
+        super(query, context, acceptDocs, weights);
+        elements = weights.getSpans(query.getElementQuery(), context, acceptDocs);
         elementPosition = 0;
         elementList = new ArrayList<CandidateSpan>();
+    }
+
+
+    @Override
+    protected List<? extends KrillSpans> requiredOperands () {
+        return Arrays.asList(secondSpans, elements);
+    }
+
+
+    @Override
+    protected void startDocument () throws IOException {
+        super.startDocument();
+        hasMoreElements = nextInDocument(elements);
+        elementPosition = 0;
+        elementList.clear();
     }
 
 
@@ -67,13 +80,7 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
     protected boolean prepareLists () throws IOException {
 
         if (firstSpanList.isEmpty() && secondSpanList.isEmpty()) {
-            if (hasMoreFirstSpans && hasMoreSecondSpans && hasMoreElements
-                    && findSameDoc(firstSpans, secondSpans, elements)) {
-
-                if (currentDocNum != firstSpans.doc()) {
-                    currentDocNum = firstSpans.doc();
-                    elementList.clear();
-                }
+            if (hasMoreFirstSpans && hasMoreSecondSpans && hasMoreElements) {
 
                 hasMoreFirstSpans = addSpan(firstSpans, firstSpanList,
                         hasMoreFirstSpans);
@@ -90,13 +97,11 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
                 return false;
             }
         }
-        else if (firstSpanList.isEmpty() && hasMoreFirstSpans
-                && firstSpans.doc() == currentDocNum) {
+        else if (firstSpanList.isEmpty() && hasMoreFirstSpans) {
             hasMoreFirstSpans = addSpan(firstSpans, firstSpanList,
                     hasMoreFirstSpans);
         }
-        else if (secondSpanList.isEmpty() && hasMoreSecondSpans
-                && secondSpans.doc() == currentDocNum) {
+        else if (secondSpanList.isEmpty() && hasMoreSecondSpans) {
             hasMoreSecondSpans = addSpan(secondSpans, secondSpanList,
                     hasMoreSecondSpans);
         }
@@ -106,9 +111,9 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
 
 
     /**
-     * Adds all the spans occurring in the current document, as
-     * CandidateSpans to the specified candidate list, and tells if
-     * the enumeration of the spans has finished, or not.
+     * Adds the next span of the current document occurring in an
+     * element, as CandidateSpan to the specified candidate list, and
+     * tells if the spans have more positions in the document.
      * 
      * @param span
      *            a Span
@@ -122,17 +127,17 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
      *         <code>false</code> otherwise.
      * @throws IOException
      */
-    private boolean addSpan (Spans span, List<CandidateSpan> list,
+    private boolean addSpan (KrillSpans span, List<CandidateSpan> list,
             boolean hasMoreSpan) throws IOException {
         int position;
-        while (hasMoreSpan && span.doc() == currentDocNum) {
+        while (hasMoreSpan) {
             position = findElementPosition(span);
             if (position != -1) {
                 list.add(new CandidateSpan(span, position));
-                hasMoreSpan = span.next();
+                hasMoreSpan = nextInDocument(span);
                 return hasMoreSpan;
             }
-            hasMoreSpan = span.next();
+            hasMoreSpan = nextInDocument(span);
         }
         return hasMoreSpan;
     }
@@ -148,13 +153,14 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
      * @return the element position
      * @throws IOException
      */
-    private int findElementPosition (Spans span) throws IOException {
+    private int findElementPosition (KrillSpans span) throws IOException {
         // Check in the element list
-        if (!elementList.isEmpty() && span.end() <= elementList
+        if (!elementList.isEmpty() && span.endPosition() <= elementList
                 .get(elementList.size() - 1).getEnd()) {
 
             for (CandidateSpan e : elementList)
-                if (e.getEnd() >= span.end() && e.getStart() <= span.start()) {
+                if (e.getEnd() >= span.endPosition()
+                        && e.getStart() <= span.startPosition()) {
                     return e.getPosition();
                 }
             return -1; // The span is not in an element.
@@ -174,16 +180,16 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
      *         if the span is not in an element.
      * @throws IOException
      */
-    private boolean advanceElementTo (Spans span) throws IOException {
-        while (hasMoreElements && elements.doc() == currentDocNum
-                && elements.start() < span.end()) {
+    private boolean advanceElementTo (KrillSpans span) throws IOException {
+        while (hasMoreElements
+                && elements.startPosition() < span.endPosition()) {
 
-            if (span.start() >= elements.start()
-                    && span.end() <= elements.end()) {
+            if (span.startPosition() >= elements.startPosition()
+                    && span.endPosition() <= elements.endPosition()) {
                 return true;
             }
             elementList.add(new CandidateSpan(elements, elementPosition));
-            hasMoreElements = elements.next();
+            hasMoreElements = nextInDocument(elements);
             elementPosition++;
         }
 
@@ -193,14 +199,14 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
 
     @Override
     protected boolean setCandidateList (List<CandidateSpan> candidateList,
-            Spans candidate, boolean hasMoreCandidates,
+            KrillSpans candidate, boolean hasMoreCandidates,
             List<CandidateSpan> targetList) throws IOException {
 
         if (!targetList.isEmpty()) {
             CandidateSpan cs;
             CandidateSpan target = targetList.get(0);
             int position;
-            while (hasMoreCandidates && candidate.doc() == target.getDoc()) {
+            while (hasMoreCandidates) {
                 position = findElementPosition(candidate);
                 if (position != -1) {
                     cs = new CandidateSpan(candidate, position);
@@ -211,7 +217,7 @@ public class UnorderedElementDistanceSpans extends UnorderedDistanceSpans {
                     else
                         break;
                 }
-                hasMoreCandidates = candidate.next();
+                hasMoreCandidates = nextInDocument(candidate);
             }
         }
         return hasMoreCandidates;

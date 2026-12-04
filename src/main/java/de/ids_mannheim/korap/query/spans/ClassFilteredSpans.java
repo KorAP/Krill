@@ -8,7 +8,6 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanClassFilterQuery;
@@ -23,31 +22,31 @@ public class ClassFilteredSpans extends SimpleSpans {
 
     public ClassFilteredSpans (SpanClassFilterQuery query,
                                LeafReaderContext context, Bits acceptDocs,
-                               Map<Term, TermContext> termContexts)
+                               SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
         this.operation = query.getOperation();
         this.classNum1 = query.getClassNum1();
         this.classNum2 = query.getClassNum2();
-        hasMoreSpans = firstSpans.next();
     }
 
 
+
     @Override
-    public boolean next () throws IOException {
+    protected boolean nextMatchInDocument () throws IOException {
         while (hasMoreSpans) {
             matchPayload.clear();
             bitset1 = null;
             bitset2 = null;
             if (isClassOperationValid()) {
-                this.matchStartPosition = firstSpans.start();
-                this.matchEndPosition = firstSpans.end();
-                this.matchDocNumber = firstSpans.doc();
+                this.matchStartPosition = firstSpans.startPosition();
+                this.matchEndPosition = firstSpans.endPosition();
+                this.matchDocNumber = firstSpans.docID();
                 this.matchPayload.addAll(firstSpans.getPayload());
-                hasMoreSpans = firstSpans.next();
+                hasMoreSpans = nextInDocument(firstSpans);
                 return true;
             }
-            hasMoreSpans = firstSpans.next();
+            hasMoreSpans = nextInDocument(firstSpans);
         }
         return false;
     }
@@ -141,12 +140,6 @@ public class ClassFilteredSpans extends SimpleSpans {
 
     }
 
-
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        // TODO Auto-generated method stub
-        return false;
-    }
 
 
     @Override

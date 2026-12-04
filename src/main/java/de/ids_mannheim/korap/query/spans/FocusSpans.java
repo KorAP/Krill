@@ -9,9 +9,8 @@ import java.util.PriorityQueue;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.index.TermState;
-import org.apache.lucene.search.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanQuery;
 import org.apache.lucene.util.Bits;
 
 import org.slf4j.Logger;
@@ -49,7 +48,7 @@ public class FocusSpans extends SimpleSpans {
     private SpanQuery query;
 
     // Logger
-    private final Logger log = LoggerFactory.getLogger(FocusSpans.class);
+    private static final Logger log = LoggerFactory.getLogger(FocusSpans.class);
     
     // This advices the java compiler to ignore all loggings
     public static final boolean DEBUG = false;
@@ -73,16 +72,16 @@ public class FocusSpans extends SimpleSpans {
      * @param acceptDocs
      *            Bit vector representing the documents
      *            to be searched in.
-     * @param termContexts
-     *            A map managing {@link TermState TermStates}.
+     * @param weights
+     *            Creates the spans of the operands.
      * @param number
      *            The class number to focus on.
      * @throws IOException
      */
     public FocusSpans (SpanFocusQuery query, LeafReaderContext context,
-                       Bits acceptDocs, Map<Term, TermContext> termContexts)
+                       Bits acceptDocs, SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
         if (query.getClassNumbers() == null) {
             throw new IllegalArgumentException(
                     "At least one class number must be specified.");
@@ -94,21 +93,27 @@ public class FocusSpans extends SimpleSpans {
         removeTemporaryClasses = query.removeTemporaryClasses();
 
         candidates = new PriorityQueue<>(windowSize, comparator);
-        hasMoreSpans = firstSpans.next();
-        currentDoc = firstSpans.doc();
 
         this.query = query;
     }
 
+
     @Override
-    public boolean next () throws IOException {
+    protected void startDocument () {
+        candidates.clear();
+        currentDoc = firstSpans.docID();
+    };
+
+
+    @Override
+    protected boolean nextMatchInDocument () throws IOException {
         matchPayload.clear();
         spanId = 0;
         CandidateSpan cs;
 
         if (DEBUG) {
             log.debug("FirstSpan [{}]", firstSpans.toString());
-            log.debug("FirstSpan: ({}) {}-{}", firstSpans.doc(), firstSpans.start(), firstSpans.end());
+            log.debug("FirstSpan: ({}) {}-{}", firstSpans.docID(), firstSpans.startPosition(), firstSpans.endPosition());
         }
         
         while (hasMoreSpans || candidates.size() > 0) {
@@ -117,13 +122,13 @@ public class FocusSpans extends SimpleSpans {
                 if (firstSpans.isPayloadAvailable() && updateSpanPositions(
                         cs = new CandidateSpan(firstSpans))) {
                     setMatch(cs);
-                    hasMoreSpans = firstSpans.next();
+                    hasMoreSpans = nextInDocument(firstSpans);
                     return true;
                 }
-                hasMoreSpans = firstSpans.next();
+                hasMoreSpans = nextInDocument(firstSpans);
             }
             else if (candidates.isEmpty()) {
-                currentDoc = firstSpans.doc();
+                currentDoc = firstSpans.docID();
                 collectCandidates();
             }
             else {
@@ -140,11 +145,11 @@ public class FocusSpans extends SimpleSpans {
         CandidateSpan cs = null;
         CandidateSpan head = null;
 
-        while (hasMoreSpans && firstSpans.doc() == currentDoc) {
+        while (hasMoreSpans && firstSpans.docID() == currentDoc) {
             if (head == null) {
                 head = candidates.peek();
             }
-            else if (head.getStart() < firstSpans.start()) {
+            else if (head.getStart() < firstSpans.startPosition()) {
                 break;
             }
 
@@ -160,7 +165,7 @@ public class FocusSpans extends SimpleSpans {
                     candidates.add(cs);
                 }
             }
-            hasMoreSpans = firstSpans.next();
+            hasMoreSpans = nextInDocument(firstSpans);
         }
     }
 
@@ -268,29 +273,11 @@ public class FocusSpans extends SimpleSpans {
     }
 
     // Todo: Check for this on document boundaries!
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (candidates.size() > 0) {
-            CandidateSpan cs;
-            while ((cs = candidates.poll()) != null) {
-                if (cs.getDoc() == target) {
-                    return next();
-                }
-            }
-        }
-        if (firstSpans.doc() == target || firstSpans.doc() > target) {
-            return next();
-        }
-        if (firstSpans.doc() < target && firstSpans.skipTo(target)) {
-            return next();
-        }
-        return false;
-    };
 
     @Override
     public String toString () {
         return getClass().getName() + "(" + this.query.toString() + ")@"
-                + (doc() + ":" + start() + "-" + end());
+                + (docID() + ":" + startPosition() + "-" + endPosition());
     };
 
     @Override

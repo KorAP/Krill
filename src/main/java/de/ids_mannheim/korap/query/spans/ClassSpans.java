@@ -9,10 +9,9 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.index.TermState;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,12 +27,12 @@ import org.slf4j.LoggerFactory;
 
 public class ClassSpans extends SimpleSpans {
     protected List<byte[]> classedPayload;
-    protected Spans spans;
+    protected KrillSpans spans;
     protected byte number;
     protected SpanQuery operand;
     protected Boolean hasmorespans = false;
 
-    private final Logger log = LoggerFactory.getLogger(ClassSpans.class);
+    private static final Logger log = LoggerFactory.getLogger(ClassSpans.class);
 
     // This advices the java compiler to ignore all loggings
     public static final boolean DEBUG = false;
@@ -49,16 +48,16 @@ public class ClassSpans extends SimpleSpans {
      * @param acceptDocs
      *            Bit vector representing the documents
      *            to be searched in.
-     * @param termContexts
-     *            A map managing {@link TermState TermStates}.
+     * @param weights
+     *            Creates the spans of the operands.
      * @param number
      *            The identifying class number.
      */
     public ClassSpans (SpanQuery operand, LeafReaderContext context,
-                       Bits acceptDocs, Map<Term, TermContext> termContexts,
+                       Bits acceptDocs, SpanWeights weights,
                        byte number)
             throws IOException {
-        spans = operand.getSpans(context, acceptDocs, termContexts);
+        spans = weights.getSpans(operand, context, acceptDocs);
 
         // The number of the class
         this.number = number;
@@ -95,34 +94,32 @@ public class ClassSpans extends SimpleSpans {
     }
 
 
+
+
+
+
     @Override
-    public int doc () {
-        return spans.doc();
+    protected KrillSpans driver () {
+        return spans;
     };
 
 
     @Override
-    public int start () {
-        return spans.start();
-    };
-
-
-    @Override
-    public int end () {
-        return spans.end();
-    };
-
-
-    @Override
-    public boolean next () throws IOException {
+    protected boolean nextMatchInDocument () throws IOException {
         if (DEBUG)
             log.trace("Forward next");
 
-        if (spans.next())
-            return this.addClassPayload();
+        if (!hasMoreSpans) {
+            hasmorespans = false;
+            return false;
+        };
 
-        hasmorespans = false;
-        return false;
+        this.matchDocNumber = spans.docID();
+        this.matchStartPosition = spans.startPosition();
+        this.matchEndPosition = spans.endPosition();
+        this.addClassPayload();
+        hasMoreSpans = nextInDocument(spans);
+        return true;
     };
 
 
@@ -140,21 +137,21 @@ public class ClassSpans extends SimpleSpans {
 
         if (DEBUG) {
             log.trace("Wrap class {} around span {} - {}", number,
-                    spans.start(), spans.end());
+                    spans.startPosition(), spans.endPosition());
         };
 
         // Todo: Better allocate using a Factory!
         ByteBuffer bb = ByteBuffer.allocate(10);
         bb.put((byte) 0);
-        bb.putInt(spans.start());
-        bb.putInt(spans.end());
+        bb.putInt(spans.startPosition());
+        bb.putInt(spans.endPosition());
         bb.put(number);
         /*
         System.err.println(
                            "####################### " + 
-                           spans.start() +
+                           spans.startPosition() +
                            "|" + 
-                           spans.end() +
+                           spans.endPosition() +
                            ":" +
                            number
                            );
@@ -172,23 +169,11 @@ public class ClassSpans extends SimpleSpans {
     };
 
 
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        classedPayload.clear();
-
-        if (DEBUG)
-            log.trace("Skip ClassSpans {} -> {}", spans.doc(), target);
-
-        if (hasmorespans && spans.doc() < target && spans.skipTo(target))
-            return this.addClassPayload();
-        return false;
-    };
-
 
     @Override
     public String toString () {
         return getClass().getName() + "(" + this.operand.toString() + ")@"
-                + (doc() + ":" + start() + "-" + end());
+                + (docID() + ":" + startPosition() + "-" + endPosition());
     };
 
 

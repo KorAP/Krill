@@ -20,8 +20,8 @@ import org.apache.lucene.document.Document;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.StoredField;
-import org.apache.lucene.document.IntField;
-import org.apache.lucene.document.DoubleField;
+import org.apache.lucene.document.IntPoint;
+import org.apache.lucene.document.DoublePoint;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.FieldType;
 import org.apache.lucene.index.IndexOptions;
@@ -100,12 +100,29 @@ public class FieldDocument extends AbstractDocument {
 		Iterator<MetaField> fIter = mFields.iterator();
 		while (fIter.hasNext()) {
             MetaField mf = fIter.next();
+
+            // Lucene (since 9) requires the same structure of a field in all
+            // documents of an index, but corpora give tokenSource as a string
+            // (most), in their data (e.g. FOLK) or stored only.
+            // tokenSource is stored data and not meant to be searched; it is
+            // indexed only because existing Krill 1.0 indexes (DeReKo, DeLiKo)
+            // already have it indexed, so documents can still be added to them
+            if (mf.key.equals("tokenSource")) {
+                doc.add(new StringField(mf.key, mf.values.get(0),
+                        Field.Store.YES));
+                continue;
+            };
+
             switch (mf.type) {
 
             case "type:integer":
                 try {
                     int val = Integer.parseInt(mf.values.get(0));
-                    doc.add(new DoubleField(mf.key, (double) val, Field.Store.YES));
+
+                    // Stored, and searchable as a point. The stored
+                    // field comes first, so getField() returns it
+                    doc.add(new StoredField(mf.key, (double) val));
+                    doc.add(new DoublePoint(mf.key, (double) val));
                 }
                 catch (NumberFormatException ne) {
                     continue;
@@ -116,7 +133,12 @@ public class FieldDocument extends AbstractDocument {
                 KrillDate date = new KrillDate(mf.values.get(0));
                 if (date != null) {
                     try {
-                        doc.add(new IntField(mf.key, date.toInteger(), Field.Store.YES));
+                        int val = date.toInteger();
+
+                        // Stored, and searchable as a point. The stored
+                        // field comes first, so getField() returns it
+                        doc.add(new StoredField(mf.key, val));
+                        doc.add(new IntPoint(mf.key, val));
                     }
                     catch (NumberFormatException ne) {
                         continue;
@@ -146,7 +168,7 @@ public class FieldDocument extends AbstractDocument {
                         ) {
                         @Override
                         public TokenStream tokenStream (Analyzer analyzer,
-                                TokenStream reuse) throws IOException {
+                                TokenStream reuse) {
                             return super.tokenStream(KEYWORD_ANALYZER, reuse);
                         }
                     }
@@ -178,9 +200,7 @@ public class FieldDocument extends AbstractDocument {
 
 
     public void addTV (String key, String value, MultiTermTokenStream ts) {
-        Field textField = new Field(key, value, tvField);
-        textField.setTokenStream(ts);
-        doc.add(textField);
+        doc.add(new StoredTokenStreamField(key, value, ts, tvField));
     };
 
 

@@ -1,0 +1,21 @@
+query	instance	seconds	totalResults	krill	timeExceeded	failed
+Bahnhof	main	4.9	1496528	0.66	FALSE	FALSE
+Bahnhof	test	117.4	1383614	1.0	FALSE	FALSE
+Regierung	test	84.6	6153819	1.0	FALSE	FALSE
+Regierung	main	5.7	6287978	0.66	FALSE	FALSE
+obwohl	main	5.4	2548762	0.66	FALSE	FALSE
+obwohl	test	85.1	2498924	1.0	FALSE	FALSE
+Fußball	test	91.3	2172554	1.0	FALSE	FALSE
+Fußball	main	5.5	2193740	0.66	FALSE	FALSE
+[tt/l=sehen]	main	7.5	26676657	0.66	FALSE	FALSE
+[tt/l=sehen]	test	101.2	26039689	1.0	FALSE	FALSE
+nach wie vor	test	103.6	1516033	1.0	FALSE	FALSE
+nach wie vor	main	17.5	1529541	0.66	FALSE	FALSE
+wegen des	main	10.1	1288643	0.66	FALSE	FALSE
+wegen des	test	65.1	1265185	1.0	FALSE	FALSE
+im Rahmen	test	120.2	0	NA	FALSE	TRUE
+im Rahmen	main	10	2378272	0.66	FALSE	FALSE
+"[orth=""Klima.*""]"	main	120.2	0	NA	FALSE	TRUE
+"[orth=""Klima.*""]"	test	108.8	3674756	1.0	FALSE	FALSE
+[tt/p=APPR][tt/p=ART][tt/p=NN]	test	120.2	0	NA	FALSE	TRUE
+[tt/p=APPR][tt/p=ART][tt/p=NN]	main	120.2	0	NA	FALSE	TRUE

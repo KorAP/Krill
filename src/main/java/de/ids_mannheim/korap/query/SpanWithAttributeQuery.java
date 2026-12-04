@@ -7,13 +7,13 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.spans.SimpleSpans;
 import de.ids_mannheim.korap.query.spans.SpansWithAttribute;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * <p>
@@ -155,13 +155,13 @@ public class SpanWithAttributeQuery extends SimpleSpanQuery {
         if (secondClause != null) {
             if (isMultipleAttributes) {
                 return new SpanWithAttributeQuery(
-                        (SimpleSpanQuery) firstClause.clone(),
+                        (SimpleSpanQuery) cloneClause(firstClause),
                         cloneClauseList(), collectPayloads);
             }
             else {
                 return new SpanWithAttributeQuery(
-                        (SimpleSpanQuery) firstClause.clone(),
-                        (SpanAttributeQuery) secondClause.clone(),
+                        (SimpleSpanQuery) cloneClause(firstClause),
+                        (SpanAttributeQuery) cloneClause(secondClause),
                         collectPayloads);
             }
         }
@@ -172,7 +172,7 @@ public class SpanWithAttributeQuery extends SimpleSpanQuery {
             }
             else {
                 return new SpanWithAttributeQuery(
-                        (SpanAttributeQuery) firstClause.clone(),
+                        (SpanAttributeQuery) cloneClause(firstClause),
                         collectPayloads);
             }
         }
@@ -192,17 +192,16 @@ public class SpanWithAttributeQuery extends SimpleSpanQuery {
 
     @Override
     public Spans getSpans (LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
+            SpanWeights weights) throws IOException {
 
         if (type.equals("spanWithAttribute")) {
             return new SpansWithAttribute(this, context, acceptDocs,
-                    termContexts);
+                    weights);
         }
 
-        SimpleSpans spans = (SimpleSpans) this.getFirstClause()
-                .getSpans(context, acceptDocs, termContexts);
+        SimpleSpans spans = (SimpleSpans) weights.getSpans(this.getFirstClause(), context, acceptDocs);
         return new SpansWithAttribute(this, spans, context, acceptDocs,
-                termContexts);
+                weights);
     }
 
 

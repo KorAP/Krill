@@ -5,13 +5,13 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.constants.RelationDirection;
 import de.ids_mannheim.korap.query.spans.FocusSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * Matches the source and/or target of a SpanRelationQuery to specific
@@ -179,22 +179,22 @@ public class SpanRelationMatchQuery extends SimpleSpanQuery {
         if (operand2Query != null) {
             return new SpanRelationMatchQuery(
                     (SpanRelationQuery) relationQuery.clone(),
-                    (SpanQuery) operandQuery.clone(),
-                    (SpanQuery) operand2Query.clone(), collectPayloads);
+                    (SpanQuery) cloneClause(operandQuery),
+                    (SpanQuery) cloneClause(operand2Query), collectPayloads);
         }
 
         return new SpanRelationMatchQuery(
                 (SpanRelationQuery) relationQuery.clone(),
-                (SpanQuery) operandQuery.clone(), collectPayloads);
+                (SpanQuery) cloneClause(operandQuery), collectPayloads);
     }
 
 
     @Override
     public Spans getSpans (LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
+            SpanWeights weights) throws IOException {
 
         return new FocusSpans((SpanFocusQuery) firstClause, context, acceptDocs,
-                termContexts);
+                weights);
     }
 
 

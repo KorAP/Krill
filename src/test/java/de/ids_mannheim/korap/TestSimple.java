@@ -24,9 +24,9 @@ import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import de.ids_mannheim.korap.query.spans.KrillSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 import org.apache.lucene.util.Bits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import de.ids_mannheim.korap.index.FieldDocument;
 import de.ids_mannheim.korap.index.MultiTermToken;
 import de.ids_mannheim.korap.index.MultiTermTokenStream;
+import de.ids_mannheim.korap.index.StoredTokenStreamField;
 import de.ids_mannheim.korap.query.wrap.SpanQueryWrapper;
 import de.ids_mannheim.korap.response.Result;
 import de.ids_mannheim.korap.util.CorpusDataException;
@@ -63,12 +64,10 @@ public class TestSimple {
         textFieldWithTermVectors.setStoreTermVectorPositions(true);
         textFieldWithTermVectors.setStoreTermVectorPayloads(true);
 
-        Field textFieldAnalyzed = new Field("text", m.get("textStr"),
-                textFieldWithTermVectors);
-
         MultiTermTokenStream ts = getTermVector(m.get("text"));
 
-        textFieldAnalyzed.setTokenStream(ts);
+        Field textFieldAnalyzed = new StoredTokenStreamField("text",
+                m.get("textStr"), ts, textFieldWithTermVectors);
 
         doc.add(textFieldAnalyzed);
 
@@ -285,17 +284,17 @@ public class TestSimple {
     // getSpan Info
     public static List<String> getSpanInfo (IndexReader reader, SpanQuery query)
             throws IOException {
-        Map<Term, TermContext> termContexts = new HashMap<>();
         List<String> spanArray = new ArrayList<>();
 
         for (LeafReaderContext atomic : reader.leaves()) {
             Bits bitset = atomic.reader().getLiveDocs();
             // Spans spans = NearSpansOrdered();
-            Spans spans = query.getSpans(atomic, bitset, termContexts);
+            KrillSpans spans = SpanWeights.forLeaf(atomic)
+                    .getSpans(query, atomic, bitset);
 
-            while (spans.next()) {
+            while (spans.nextMatch()) {
                 StringBuffer payloadString = new StringBuffer();
-                int docid = atomic.docBase + spans.doc();
+                int docid = atomic.docBase + spans.docID();
                 if (spans.isPayloadAvailable()) {
                     for (byte[] payload : spans.getPayload()) {
                         /* retrieve payload for current matching span */
@@ -307,8 +306,8 @@ public class TestSimple {
                         payloadString.append(" | ");
                     };
                 };
-                spanArray.add("Doc: " + docid + " with " + spans.start() + "-"
-                        + spans.end() + " || " + payloadString.toString());
+                spanArray.add("Doc: " + docid + " with " + spans.startPosition() + "-"
+                        + spans.endPosition() + " || " + payloadString.toString());
             };
         };
         return spanArray;

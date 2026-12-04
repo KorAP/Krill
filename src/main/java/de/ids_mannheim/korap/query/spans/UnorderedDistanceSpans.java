@@ -12,8 +12,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanDistanceQuery;
@@ -32,7 +31,6 @@ public abstract class UnorderedDistanceSpans extends DistanceSpans {
     protected List<CandidateSpan> firstSpanList, secondSpanList;
     protected List<CandidateSpan> matchList;
     private long matchCost;
-    protected int currentDocNum;
 
     /**
      * Constructs UnorderedDistanceSpans for the given
@@ -42,28 +40,43 @@ public abstract class UnorderedDistanceSpans extends DistanceSpans {
      *            a SpanDistanceQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public UnorderedDistanceSpans (SpanDistanceQuery query,
                                    LeafReaderContext context, Bits acceptDocs,
-                                   Map<Term, TermContext> termContexts)
+                                   SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
         minDistance = query.getMinDistance();
         maxDistance = query.getMaxDistance();
 
         firstSpanList = new ArrayList<CandidateSpan>();
         secondSpanList = new ArrayList<CandidateSpan>();
         matchList = new ArrayList<CandidateSpan>();
-
-        hasMoreFirstSpans = firstSpans.next();
-        hasMoreSecondSpans = secondSpans.next();
-        hasMoreSpans = hasMoreFirstSpans && hasMoreSecondSpans;
     }
 
+
     @Override
-    protected boolean advance () throws IOException {
+    protected List<? extends KrillSpans> requiredOperands () {
+        return Collections.singletonList(secondSpans);
+    }
+
+
+    @Override
+    protected void startDocument () throws IOException {
+        firstSpanList.clear();
+        secondSpanList.clear();
+        matchList.clear();
+        hasMoreFirstSpans = hasMoreSpans;
+        hasMoreSecondSpans = nextInDocument(secondSpans);
+    }
+
+
+    @Override
+    protected boolean nextMatchInDocument () throws IOException {
+        isStartEnumeration = false;
+        matchPayload.clear();
         while (hasMoreSpans || !matchList.isEmpty()) {
             if (!matchList.isEmpty()) {
                 setMatchProperties();
@@ -76,8 +89,7 @@ public abstract class UnorderedDistanceSpans extends DistanceSpans {
 
     /**
      * Updates the firstSpanList and secondSpanList by adding the next
-     * possible first and second spans. Both the spans must be in the
-     * same document. In UnorderedElementDistanceSpans, a span that is
+     * possible first and second spans in the current document. In UnorderedElementDistanceSpans, a span that is
      * not in an element (distance unit), is not added to its
      * candidate list. The element must also be in the same document.
      * 
@@ -206,7 +218,7 @@ public abstract class UnorderedDistanceSpans extends DistanceSpans {
      * @throws IOException
      */
     protected abstract boolean setCandidateList (
-            List<CandidateSpan> candidateList, Spans candidate,
+            List<CandidateSpan> candidateList, KrillSpans candidate,
             boolean hasMoreCandidates, List<CandidateSpan> targetList)
             throws IOException;
 
@@ -289,22 +301,6 @@ public abstract class UnorderedDistanceSpans extends DistanceSpans {
         // log.trace("secondspan " + getMatchSecondSpan().getStart() +
         // " "
         // + getMatchSecondSpan().getEnd());
-    }
-
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (hasMoreSpans && (secondSpans.doc() < target)) {
-            if (!secondSpans.skipTo(target)) {
-                hasMoreSpans = false;
-                return false;
-            }
-        }
-
-        firstSpanList.clear();
-        secondSpanList.clear();
-        matchPayload.clear();
-        isStartEnumeration = false;
-        return advance();
     }
 
     @Override

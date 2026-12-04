@@ -1,0 +1,17 @@
+query	instance	seconds	totalResults	krill	timeExceeded	failed
+Kirche	main	5.32	4781584	0.66	FALSE	FALSE
+Kirche	test	1.74	4310545	1.0	FALSE	FALSE
+Krankenhaus	test	0.79	1630675	1.0	FALSE	FALSE
+Krankenhaus	main	5.39	1659443	0.66	FALSE	FALSE
+jedoch	main	5.11	10772891	0.66	FALSE	FALSE
+jedoch	test	0.88	10124697	1.0	FALSE	FALSE
+Universität	test	0.74	2489504	1.0	FALSE	FALSE
+Universität	main	5.36	2885607	0.66	FALSE	FALSE
+[tt/l=schreiben]	main	5.67	9192466	0.66	FALSE	FALSE
+[tt/l=schreiben]	test	1.05	8980499	1.0	FALSE	FALSE
+vor allem	test	2.7	10508891	1.0	FALSE	FALSE
+vor allem	main	12.79	10776064	0.66	FALSE	FALSE
+seit langem	main	6.11	333717	0.66	FALSE	FALSE
+seit langem	test	1.4	330111	1.0	FALSE	FALSE
+"[orth=""Wirtschafts.*""]"	test	4.16	5959242	1.0	FALSE	FALSE
+"[orth=""Wirtschafts.*""]"	main	120.19	0	NA	FALSE	TRUE

@@ -4,11 +4,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
 import java.io.IOException;
+import java.util.List;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.search.spans.SpanOrQuery;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.SpanTermQuery;
+import org.apache.lucene.queries.spans.SpanOrQuery;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanTermQuery;
 import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -26,6 +28,8 @@ import de.ids_mannheim.korap.query.SpanWithinQuery;
 import de.ids_mannheim.korap.response.Match;
 import de.ids_mannheim.korap.response.Result;
 import de.ids_mannheim.korap.response.SearchContext;
+import de.ids_mannheim.korap.util.KrillProperties;
+import de.ids_mannheim.korap.util.QueryException;
 
 // mvn -Dtest=TestWithinIndex#indexExample1 test
 
@@ -33,6 +37,49 @@ import de.ids_mannheim.korap.response.SearchContext;
 
 @RunWith(JUnit4.class)
 public class TestMatchIndex {
+    @Test
+    public void testIndexedSpanView () throws IOException, QueryException {
+        KrillIndex ki = new KrillIndex();
+        FieldDocument fd = new FieldDocument();
+        fd.addString("textSigle", "TST/AAA/00001");
+        fd.addTV("tokens", "a bcde fg",
+                "[(0-1)s:a|_0$<i>0<i>1|<>:qm/speech:direct$<b>64<i>0<i>6<i>5<b>0]"
+                + "[(2-3)s:b|_1$<i>2<i>3|<>:ner/ne:LOC$<b>64<i>2<i>4<i>3<b>0|ner/ne:LOC]"
+                + "[(3-4)s:c|_2$<i>3<i>4|ner/ne:LOC|tokenonly/ne:LOC]"
+                + "[(4-5)s:d|_3$<i>4<i>5|<>:ner/ne:LOC$<b>64<i>4<i>5<i>4<b>0|ner/ne:LOC]"
+                + "[(5-6)s:e|_4$<i>5<i>6]"
+                + "[(7-8)s:f|_5$<i>7<i>8]"
+                + "[(8-9)s:g|_6$<i>8<i>9]");
+        ki.addDoc(fd);
+        ki.commit();
+
+        int priorContext = KrillProperties.maxTokenContextSize;
+        try {
+            KrillProperties.maxTokenContextSize = 1;
+            String id = "match-TST/AAA/00001-p2-3";
+            JsonNode speech = ki.getMatchInfo(id, "tokens", true, List.of("qm"),
+                    List.of("speech"), true, false, true, true, false, false)
+                    .toJsonNode().path("spanView");
+            assertEquals("bcd", speech.path("text").asText());
+            assertEquals(1, speech.path("matchStart").asInt());
+            assertEquals(2, speech.path("matchEnd").asInt());
+            assertEquals(-2, speech.at("/spans/0/start").asInt());
+            assertEquals(4, speech.at("/spans/0/end").asInt());
+
+            JsonNode entities = ki.getMatchInfo(id, "tokens", true,
+                    List.of("ner", "tokenonly"), List.of("ne"), true, false, true,
+                    true, false, false).toJsonNode().path("spanView");
+            assertEquals("[\"ner/ne\"]", entities.path("layers").toString());
+            assertEquals(2, entities.path("spans").size());
+            assertEquals(2, entities.at("/spans/0/end").asInt());
+            assertEquals(2, entities.at("/spans/1/start").asInt());
+            assertEquals(3, entities.at("/spans/1/end").asInt());
+        }
+        finally {
+            KrillProperties.maxTokenContextSize = priorContext;
+        }
+    }
+
     @Test
     public void testEmbeddedClassQuery () throws IOException {
         KrillIndex ki = new KrillIndex();

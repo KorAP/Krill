@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.Spans;
 
 /**
  * CandidateSpan stores the current state of a Lucene {@link Spans},
@@ -41,10 +41,10 @@ public class CandidateSpan implements Comparable<CandidateSpan>, Cloneable {
      *            a Span
      * @throws IOException
      */
-    public CandidateSpan (Spans span) throws IOException {
-        this.doc = span.doc();
-        this.start = span.start();
-        this.end = span.end();
+    public CandidateSpan (KrillSpans span) throws IOException {
+        this.doc = span.docID();
+        this.start = span.startPosition();
+        this.end = span.endPosition();
         this.cost = span.cost();
 
         this.payloads = new ArrayList<>();
@@ -76,7 +76,7 @@ public class CandidateSpan implements Comparable<CandidateSpan>, Cloneable {
      *            an element position
      * @throws IOException
      */
-    public CandidateSpan (Spans span, int position) throws IOException {
+    public CandidateSpan (KrillSpans span, int position) throws IOException {
         this(span);
         this.position = position;
     }

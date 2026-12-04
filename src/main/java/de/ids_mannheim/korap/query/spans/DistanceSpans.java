@@ -5,7 +5,6 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanDistanceQuery;
@@ -40,13 +39,13 @@ public abstract class DistanceSpans extends SimpleSpans {
      *            a SpanDistanceQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public DistanceSpans (SpanDistanceQuery query, LeafReaderContext context,
-                          Bits acceptDocs, Map<Term, TermContext> termContexts)
+                          Bits acceptDocs, SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
         exclusion = query.isExclusion();
     }
 
@@ -59,33 +58,19 @@ public abstract class DistanceSpans extends SimpleSpans {
      *            a SpanMultipleDistanceQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public DistanceSpans (SpanMultipleDistanceQuery query,
                           LeafReaderContext context, Bits acceptDocs,
-                          Map<Term, TermContext> termContexts)
+                          SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
     }
 
 
-    @Override
-    public boolean next () throws IOException {
-        isStartEnumeration = false;
-        matchPayload.clear();
-        return advance();
-    }
-
-
-    /**
-     * Advances the current span enumeration to the next span match.
-     * 
-     * @return <code>true</code> if a span match is available,
-     *         <code>false</code> otherwise.
-     */
-    protected abstract boolean advance () throws IOException;
-
+    // All distance spans find their matches document by document,
+    // see SimpleSpans
 
     /**
      * Returns the first span of the current match.

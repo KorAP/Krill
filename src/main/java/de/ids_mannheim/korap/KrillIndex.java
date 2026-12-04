@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -32,31 +33,32 @@ import org.apache.lucene.index.IndexFormatTooOldException;
 import org.apache.lucene.index.SegmentInfos;
 import org.apache.lucene.store.FSDirectory;
 import org.apache.lucene.util.Version;
-import org.apache.lucene.index.DocsAndPositionsEnum;
+import org.apache.lucene.index.PostingsEnum;
 import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.IndexableField;
 import org.apache.lucene.index.LeafReader;
 import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.index.StoredFields;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.index.Terms;
 import org.apache.lucene.index.TermsEnum;
 // Lucene classes
+import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
-import org.apache.lucene.search.DocIdSet;
 import org.apache.lucene.search.DocIdSetIterator;
-import org.apache.lucene.search.Filter;
 import org.apache.lucene.search.Query;
-import org.apache.lucene.search.QueryWrapperFilter;
+import org.apache.lucene.search.Weight;
 import org.apache.lucene.search.TermQuery;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import de.ids_mannheim.korap.query.spans.KrillSpans;
+import de.ids_mannheim.korap.collection.QueryDocs;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.MMapDirectory;
-import org.apache.lucene.store.RAMDirectory;
+import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.BytesRef;
 import org.apache.lucene.util.FixedBitSet;
@@ -89,6 +91,7 @@ import de.ids_mannheim.korap.util.KrillDate;
 import de.ids_mannheim.korap.util.KrillProperties;
 import de.ids_mannheim.korap.util.QueryException;
 import de.ids_mannheim.korap.util.LeafSum;
+import de.ids_mannheim.korap.util.ReaderKeys;
 
 import static com.fasterxml.jackson.core.StreamReadConstraints.DEFAULT_MAX_STRING_LEN;
 
@@ -196,7 +199,7 @@ public final class KrillIndex implements IndexInfo {
     // counting unstaged changes per thread (for bulk insertions)
     // It does not represent real unstaged documents.
     private final AtomicInteger commitCounter = new AtomicInteger(0);
-    private HashMap termContexts;
+    // Creates the spans of the current search
     private ObjectMapper mapper = new ObjectMapper();
 
     // Prelim CacheKey
@@ -264,7 +267,7 @@ public final class KrillIndex implements IndexInfo {
      * @throws IOException
      */
     public KrillIndex () throws IOException {
-        this((Directory) new RAMDirectory());
+        this((Directory) new ByteBuffersDirectory());
     };
 
 
@@ -483,8 +486,10 @@ public final class KrillIndex implements IndexInfo {
             // Create configuration with base analyzer
             IndexWriterConfig iwc = new IndexWriterConfig(analyzer);
 
+            // IndexWriter has no limit on concurrent indexing threads
+            // anymore (setMaxThreadStates() was removed after Lucene
+            // 5.2), so the number of threads only sets the merge threads
             if (this.writerThreads > 1) {
-                iwc.setMaxThreadStates(this.writerThreads);
                 ConcurrentMergeScheduler cms = new ConcurrentMergeScheduler();
                 int mergeThreads = Math.max(4, this.writerThreads / 4);
                 cms.setMaxMergesAndThreads(mergeThreads + 5, mergeThreads);
@@ -660,9 +665,7 @@ public final class KrillIndex implements IndexInfo {
         if (textSigle != null) {
 
             // First find the document
-            Filter filter = (Filter) new QueryWrapperFilter(
-                new TermQuery(new Term("textSigle", textSigle))
-                );
+            Query query = new TermQuery(new Term("textSigle", textSigle));
             
             try {
                 // Iterate over all atomic indices and find the matching document
@@ -671,7 +674,10 @@ public final class KrillIndex implements IndexInfo {
                 while (true) {
 
                     if (this.reader() != null) {
-                
+
+                        Weight weight = QueryDocs.createWeight(query,
+                                this.reader().getContext());
+
                         for (LeafReaderContext atomic : this.reader().leaves()) {
                         
                             // The reader is closed
@@ -684,18 +690,7 @@ public final class KrillIndex implements IndexInfo {
                             */
                         
                             // Retrieve the single document of interest
-                            DocIdSet filterSet = filter.getDocIdSet(
-                                atomic,
-                                atomic.reader().getLiveDocs());
-                        
-                            DocIdSetIterator filterIterator = filterSet.iterator();
-
-                            if (filterIterator == null) {
-                                continue;
-                            };
-                    
-                            // Go to the matching doc - and remember its ID
-                            int localDocID = filterIterator.nextDoc();
+                            int localDocID = firstLiveDoc(weight, atomic);
 
                             if (localDocID == DocIdSetIterator.NO_MORE_DOCS) {
                                 continue;
@@ -707,7 +702,8 @@ public final class KrillIndex implements IndexInfo {
                             
                             // TODO: Probably use
                             // document(int docID, StoredFieldVisitor visitor)
-                            Document storedDoc = atomic.reader().document(localDocID);
+                            Document storedDoc = atomic.reader().storedFields()
+                                    .document(localDocID);
 
                             // Document is loadable
                             if (storedDoc != null) {
@@ -818,6 +814,28 @@ public final class KrillIndex implements IndexInfo {
         catch (IOException e) {
             log.error("Unable to add document");
         };
+        return doc;
+    };
+
+
+    /**
+     * Find the first document of a leaf matched by a weight
+     * (see {@link QueryDocs}) that is not deleted.
+     * 
+     * @return The local document number, or
+     *         <tt>NO_MORE_DOCS</tt> if there is no such document.
+     */
+    private static int firstLiveDoc (Weight weight, LeafReaderContext atomic)
+            throws IOException {
+        DocIdSetIterator docs = QueryDocs.iterator(weight, atomic);
+        if (docs == null)
+            return DocIdSetIterator.NO_MORE_DOCS;
+
+        Bits liveDocs = atomic.reader().getLiveDocs();
+        int doc = docs.nextDoc();
+        while (doc != DocIdSetIterator.NO_MORE_DOCS && liveDocs != null
+                && !liveDocs.get(doc))
+            doc = docs.nextDoc();
         return doc;
     };
 
@@ -1071,34 +1089,18 @@ public final class KrillIndex implements IndexInfo {
         // Rewrite parse ID
         uid = Integer.valueOf(Integer.parseInt(uid)).toString();
 
-        Filter filter = (Filter) new QueryWrapperFilter(
-            new TermQuery(new Term("UID", uid)));
+        Query query = new TermQuery(new Term("UID", uid));
 
         try {
+
+            Weight weight = QueryDocs.createWeight(query,
+                    this.reader().getContext());
 
             // Iterate over all atomic indices and find the matching document
             for (LeafReaderContext atomic : this.reader().leaves()) {
 
                 // Retrieve the single document of interest
-                DocIdSet filterSet = filter.getDocIdSet(atomic,
-                        atomic.reader().getLiveDocs());
-
-                DocIdSetIterator filterIterator = filterSet.iterator();
-
-                if (DEBUG) {
-					// Create a bitset for the correct document
-					Bits bitset = filterSet.bits();
-					
-                    log.trace("Checking document in {} with {}", filterSet,
-							  bitset);
-				};
-
-                // No document found
-                if (filterIterator == null)
-                    continue;
-
-                // Go to the matching doc - and remember its ID
-                int localDocID = filterIterator.nextDoc();
+                int localDocID = firstLiveDoc(weight, atomic);
 
                 if (localDocID == DocIdSetIterator.NO_MORE_DOCS)
                     continue;
@@ -1115,7 +1117,8 @@ public final class KrillIndex implements IndexInfo {
 
                 // TODO: Probably use
                 // document(int docID, StoredFieldVisitor visitor)
-                Document doc = atomic.reader().document(localDocID);
+                Document doc = atomic.reader().storedFields()
+                        .document(localDocID);
                 text.populateFields(doc);
 
                 return text;
@@ -1237,6 +1240,13 @@ public final class KrillIndex implements IndexInfo {
         if (match.getStartPos() == -1)
             return match;
 
+        // A token response for a selected span layer also includes indexed
+        // ranges. The HTML annotation format does not distinguish spans from
+        // token annotations and omits spans crossing the snippet boundary.
+        boolean spanView = includeTokens && !includeSnippets && includeSpans
+                && foundry != null && !foundry.isEmpty()
+                && layer != null && layer.size() == 1;
+
         if (includeTokens)
             match.hasTokens = true;
 
@@ -1249,17 +1259,17 @@ public final class KrillIndex implements IndexInfo {
         };
         
         // Create a filter based on the corpusID and the docID
-        BooleanQuery bool = new BooleanQuery();
+        BooleanQuery.Builder boolBuilder = new BooleanQuery.Builder();
         if (match.getTextSigle() != null) {
-            bool.add(new TermQuery(new Term("textSigle", match.getTextSigle())),
+            boolBuilder.add(new TermQuery(new Term("textSigle", match.getTextSigle())),
                     BooleanClause.Occur.MUST);
         }
 
         // <legacy>
         else if (match.getDocID() != null) {
-            bool.add(new TermQuery(new Term("ID", match.getDocID())),
+            boolBuilder.add(new TermQuery(new Term("ID", match.getDocID())),
                     BooleanClause.Occur.MUST);
-            bool.add(new TermQuery(new Term("corpusID", match.getCorpusID())),
+            boolBuilder.add(new TermQuery(new Term("corpusID", match.getCorpusID())),
                     BooleanClause.Occur.MUST);
         }
         // </legacy>
@@ -1270,15 +1280,16 @@ public final class KrillIndex implements IndexInfo {
             return match;
         };
 
+        BooleanQuery bool = boolBuilder.build();
+
         if (DEBUG)
             log.trace("The bool query is {}", bool.toString());
 
-        Filter filter = (Filter) new QueryWrapperFilter(bool);
 
         CompiledAutomaton fst = null;
         ByteBuffer bbTerm = ByteBuffer.allocate(32);
 
-        if (info) {
+        if (info || spanView) {
             /* Create an automaton for prefixed terms of interest.
              * You can define the necessary foundry, the necessary layer,
              * in case the foundry is given, and if span annotations
@@ -1291,7 +1302,9 @@ public final class KrillIndex implements IndexInfo {
             Iterator<String> iter;
             int i = 0;
 
-            if (includeSpans)
+            if (spanView)
+                regex.append("\"<>:\"");
+            else if (includeSpans)
                 regex.append("((\">\"|\"<\"\">\")\":\")?");
 
             // There is a foundry given
@@ -1352,12 +1365,16 @@ public final class KrillIndex implements IndexInfo {
                 // No foundries - no spans
                 regex.append("([^-is<>]|[-is>][^:]|<[^:>])");
             };
-            regex.append("(.){1,}|_[0-9]+");
+            regex.append(spanView ? ".+" : "(.){1,}|_[0-9]+");
 
             if (DEBUG)
                 log.trace("The final regexString is {}", regex.toString());
 
-            RegExp regexObj = new RegExp(regex.toString(), RegExp.COMPLEMENT);
+            // Since Lucene 10, RegExp no longer determinizes the
+            // automaton: CompiledAutomaton runs it as an NFA and
+            // determinizes it lazily, which is cheaper here than
+            // determinizing it up front (it is not minimized anymore)
+            RegExp regexObj = new RegExp(regex.toString(), RegExp.NONE);
             fst = new CompiledAutomaton(regexObj.toAutomaton());
             if (DEBUG)
                 log.trace("The final regexObj is {}", regexObj.toString());
@@ -1365,29 +1382,14 @@ public final class KrillIndex implements IndexInfo {
 
         try {
 
+            Weight weight = QueryDocs.createWeight(bool,
+                    this.reader().getContext());
+
             // Iterate over all atomic indices and find the matching document
             for (LeafReaderContext atomic : this.reader().leaves()) {
 
                 // Retrieve the single document of interest
-                DocIdSet filterSet = filter.getDocIdSet(atomic,
-                        atomic.reader().getLiveDocs());
-
-                DocIdSetIterator filterIterator = filterSet.iterator();
-
-                if (DEBUG) {
-					// Create a bitset for the correct document
-					Bits bitset = filterSet.bits();
-
-                    log.trace("Checking document in {} with {}", filterSet,
-							  bitset);
-				};
-
-                // No document found
-                if (filterIterator == null)
-                    continue;
-
-                // Go to the matching doc - and remember its ID
-                int localDocID = filterIterator.nextDoc();
+                int localDocID = firstLiveDoc(weight, atomic);
 
                 if (DEBUG)
                     log.trace("localDocID is {}", localDocID);
@@ -1400,8 +1402,8 @@ public final class KrillIndex implements IndexInfo {
                     log.trace("We've found a matching document");
 
                 // Get terms from the document
-                Terms docTerms = atomic.reader().getTermVector(localDocID,
-                        field);
+                Terms docTerms = atomic.reader().termVectors()
+                        .get(localDocID, field);
 
 				// The following fields should be lifted for the match
                 List<String> fields = (ArrayList<String>) new Krill().getMeta()
@@ -1417,15 +1419,20 @@ public final class KrillIndex implements IndexInfo {
                 fieldsSet.add(field);
                 
                 // Load the necessary fields of the document
+                StoredFields storedFields = atomic.reader().storedFields();
                 Document doc = (fields != null)
-                    ? atomic.reader().document(localDocID, fieldsSet)
-                    : atomic.reader().document(localDocID);
+                    ? storedFields.document(localDocID, fieldsSet)
+                    : storedFields.document(localDocID);
 
                 // Put some more information to the match
                 PositionsToOffset pto = new PositionsToOffset(atomic, field);
                 match.setPositionsToOffset(pto);
                 match.setLocalDocID(localDocID);
                 match.populateDocument(doc, field, (List<String>) fields);
+
+                if (spanView && docTerms != null) {
+                    collectSpanView(match, docTerms.intersect(fst, null));
+                }
                 if (DEBUG)
                     log.trace("The document has the id '{}' or the sigle '{}'",
                             match.getDocID(), match.getTextSigle());
@@ -1468,7 +1475,7 @@ public final class KrillIndex implements IndexInfo {
                 // Limit the terms to all the terms of interest
                 TermsEnum termsEnum = docTerms.intersect(fst, null);
 
-                DocsAndPositionsEnum docs = null;
+                PostingsEnum docs = null;
 
                 // List of terms to populate
                 SpanInfo termList = new SpanInfo(pto, localDocID);
@@ -1480,8 +1487,7 @@ public final class KrillIndex implements IndexInfo {
                     // The bitvector may look different (don't know why)
                     // and so the local ID may differ.
                     // That's why the requesting bitset is null.
-                    docs = termsEnum.docsAndPositions(null, docs,
-                            DocsAndPositionsEnum.FLAG_PAYLOADS);
+                    docs = termsEnum.postings(docs, PostingsEnum.PAYLOADS);
 
                     // Init document iterator
                     docs.nextDoc();
@@ -1576,6 +1582,43 @@ public final class KrillIndex implements IndexInfo {
         return match;
     };
 
+    private void collectSpanView (Match match, TermsEnum terms) throws IOException {
+        int[] context = match.spanViewContext();
+        Set<String> layers = new TreeSet<>();
+        List<TermInfo> spans = new ArrayList<>();
+        PostingsEnum docs = null;
+        ByteBuffer payload = ByteBuffer.allocate(32);
+
+        while (terms.next() != null) {
+            String term = terms.term().utf8ToString();
+            int separator = term.indexOf(':', 3);
+            if (separator == -1)
+                continue;
+
+            String layer = term.substring(3, separator);
+            layers.add(layer.contains("/") ? layer : "base/" + layer);
+            docs = terms.postings(docs, PostingsEnum.PAYLOADS);
+            if (docs == null || docs.nextDoc() == DocIdSetIterator.NO_MORE_DOCS)
+                continue;
+
+            for (int i = 0; i < docs.freq(); i++) {
+                int position = docs.nextPosition();
+                if (position >= context[1])
+                    break;
+                BytesRef value = docs.getPayload();
+                if (value == null || value.length < 13 || value.length > payload.capacity())
+                    continue;
+
+                payload.clear();
+                payload.put(value.bytes, value.offset, value.length);
+                TermInfo span = new TermInfo(term, position, payload).analyze();
+                if (span.getEndPos() >= context[0] && span.getType().equals("span"))
+                    spans.add(span);
+            }
+        }
+        match.setSpanView(context, layers, spans);
+    }
+
 
     /**
      * Search in the index.
@@ -1616,8 +1659,6 @@ public final class KrillIndex implements IndexInfo {
     public Result search (Krill ks) {
         if (DEBUG)
             log.trace("Start search");
-
-        this.termContexts = new HashMap<Term, TermContext>();
 
         final KrillCollection collection = ks.getCollection();
         collection.setIndex(this);
@@ -1718,9 +1759,10 @@ public final class KrillIndex implements IndexInfo {
             // Based on core/src/java/org/apache/lucene/search/IndexSearcher.java
             // and highlighter/src/java/org/apache/lucene/search/
 			//   postingshighlight/PostingsHighlighter.java
-            for (Query rewrittenQuery = query.rewrite(this.reader());
+            IndexSearcher searcher = new IndexSearcher(this.reader());
+            for (Query rewrittenQuery = query.rewrite(searcher);
 				 !rewrittenQuery.equals(query);
-				 rewrittenQuery = query.rewrite(this.reader())) {
+				 rewrittenQuery = query.rewrite(searcher)) {
                 query = (SpanQuery) rewrittenQuery;
             };
 
@@ -1729,12 +1771,14 @@ public final class KrillIndex implements IndexInfo {
 
             int qHash = query.toString().hashCode();
             int collHash = 0;
-            Filter collf = collection.toFilter();
-            if (collf != null) {
-                collHash = collf.toString().hashCode();
+            Query collq = collection.toQuery();
+            if (collq != null) {
+                collHash = collq.toString().hashCode();
             };
 
             PrelimCacheKey prelim = new PrelimCacheKey(qHash, collHash, itemsPerResource);
+
+            final SpanWeights spanWeights = new SpanWeights(searcher);
 
             final List<LeafReaderContext> leaves = this.reader().leaves();
             for (int leaf = 0; leaf < leaves.size(); leaf++) {
@@ -1749,14 +1793,14 @@ public final class KrillIndex implements IndexInfo {
                 if (stopSearching)
                     break;
 
-                SearchCacheKey finalCacheKey = new SearchCacheKey(prelim, atomic.reader().getCombinedCoreAndDeletesKey().toString());
+                SearchCacheKey finalCacheKey = new SearchCacheKey(prelim, ReaderKeys.of(atomic.reader()));
                 SearchCacheValue foundCache = searchCache.getIfPresent(finalCacheKey);
                 
                 if (foundCache != null) {
                     if (DEBUG) {
                         log.trace(
                             "Found cache for Query: {}, Collection: {}, itemsPerRessource: {}, Reader: {}",
-                            qHash, collHash, itemsPerResource, atomic.reader().getCombinedCoreAndDeletesKey().toString()
+                            qHash, collHash, itemsPerResource, ReaderKeys.of(atomic.reader())
                             );
                     };
 
@@ -1769,7 +1813,7 @@ public final class KrillIndex implements IndexInfo {
                 } else if (DEBUG) {
                     log.trace(
                         "Found no cache for Query: {}, Collection: {}, itemsPerRessource: {}, Reader: {}",
-                        qHash, collHash, itemsPerResource, atomic.reader().getCombinedCoreAndDeletesKey().toString()
+                        qHash, collHash, itemsPerResource, ReaderKeys.of(atomic.reader())
                         );
                 } 
 
@@ -1792,7 +1836,7 @@ public final class KrillIndex implements IndexInfo {
                             qHash,
                             collHash,
                             itemsPerResource,
-                            atomic.reader().getCombinedCoreAndDeletesKey().toString()
+                            ReaderKeys.of(atomic.reader())
                             );
                     };
 					continue;
@@ -1801,10 +1845,11 @@ public final class KrillIndex implements IndexInfo {
                 final PositionsToOffset pto = snippets ? new PositionsToOffset(atomic, field) : null;
 				
                 // Spans spans = NearSpansOrdered();
-                final Spans spans = query.getSpans(atomic, (Bits) bitset,
-                        termContexts);
+                final KrillSpans spans = spanWeights.getSpans(query,
+                        atomic, (Bits) bitset);
 
-                final IndexReader lreader = atomic.reader();
+                final StoredFields storedFields = atomic.reader()
+                        .storedFields();
                 int localDocID, docID;
 
                 long li = i;
@@ -1817,7 +1862,7 @@ public final class KrillIndex implements IndexInfo {
                         log.trace("Match Nr {}/{}", i, count);
                    
                     // There are no more spans to find
-                    if (!spans.next()) {
+                    if (!spans.nextMatch()) {
                         if (foundCache == null)
                             foundCache = new SearchCacheValue(i - li, j - lj);
                             searchCache.put(
@@ -1831,7 +1876,7 @@ public final class KrillIndex implements IndexInfo {
                                 qHash,
                                 collHash,
                                 itemsPerResource,
-                                atomic.reader().getCombinedCoreAndDeletesKey().toString(),
+                                ReaderKeys.of(atomic.reader()),
                                 i - li,
                                 j - lj
                                 );
@@ -1856,7 +1901,7 @@ public final class KrillIndex implements IndexInfo {
                         break;
                     };
 
-                    localDocID = spans.doc();
+                    localDocID = spans.docID();
 
                     // IDS are identical
                     if (localDocID == oldLocalDocID
@@ -1869,12 +1914,12 @@ public final class KrillIndex implements IndexInfo {
                             if (itemsPerResourceCounter > itemsPerResource) {
 
                                 // Skip to next resource
-                                if (spans.skipTo(localDocID + 1) != true) {
+                                if (spans.advanceToMatch(localDocID + 1) != true) {
                                     break;
                                 }
 
                                 itemsPerResourceCounter = 1;
-                                localDocID = spans.doc();
+                                localDocID = spans.docID();
                             };
                         }
                     }
@@ -1898,8 +1943,8 @@ public final class KrillIndex implements IndexInfo {
 
                     // Do not load all of this, in case the doc is the same!
                     final Document doc = (fields != null)
-                            ? lreader.document(localDocID, fieldsSet)
-                            : lreader.document(localDocID);
+                            ? storedFields.document(localDocID, fieldsSet)
+                            : storedFields.document(localDocID);
                     
                     int maxMatchSize = ks.getMaxTokenMatchSize();
                     if (maxMatchSize <= 0
@@ -1909,7 +1954,7 @@ public final class KrillIndex implements IndexInfo {
                     
                     // Create new Match
                     final Match match = new Match(maxMatchSize, pto, localDocID,
-                            spans.start(), spans.end());
+                            spans.startPosition(), spans.endPosition());
                     
                     // Add snippet if existing
                     if (snippets) {
@@ -1968,14 +2013,14 @@ public final class KrillIndex implements IndexInfo {
                         && KrillProperties.searchThreads > 1
                         && leaf + 1 < leaves.size()) {
                     rest = LeafSum.start(leaves, leaf + 1, 2,
-                            matchCounters(query, collection, prelim,
-                                    itemsPerResource, tthread, timeout,
-                                    exceeded),
+                            matchCounters(query, searcher, collection,
+                                    prelim, itemsPerResource, tthread,
+                                    timeout, exceeded),
                             exceeded);
                 };
 
                 // Can be disabled TEMPORARILY
-                while (!cutoff && !stopSearching && spans.next()) {
+                while (!cutoff && !stopSearching && spans.nextMatch()) {
 
                     // TODO: Deprecated
                     if (limit > 0 && i >= limit)
@@ -1998,7 +2043,7 @@ public final class KrillIndex implements IndexInfo {
                     // Increment resource counter
                     itemsPerResourceCounter++;
                     
-                    localDocID = spans.doc();
+                    localDocID = spans.docID();
 
                     if (localDocID == DocIdSetIterator.NO_MORE_DOCS)
                         break;
@@ -2015,11 +2060,11 @@ public final class KrillIndex implements IndexInfo {
 
                             // End of resourcecounter is reached
                             if (itemsPerResourceCounter > itemsPerResource) {
-                                if (spans.skipTo(localDocID + 1) != true) {
+                                if (spans.advanceToMatch(localDocID + 1) != true) {
                                     break;
                                 };
                                 itemsPerResourceCounter = 1;
-                                localDocID = spans.doc();
+                                localDocID = spans.docID();
                             };
                         }
                     }
@@ -2047,7 +2092,7 @@ public final class KrillIndex implements IndexInfo {
                                 qHash,
                                 collHash,
                                 itemsPerResource,
-                                atomic.reader().getCombinedCoreAndDeletesKey().toString(),
+                                ReaderKeys.of(atomic.reader()),
                                 i - li,
                                 j - lj
                                 );
@@ -2126,15 +2171,16 @@ public final class KrillIndex implements IndexInfo {
      * count is returned.
      */
     private Supplier<LeafSum.Counter> matchCounters (final SpanQuery query,
-            final KrillCollection collection, final PrelimCacheKey prelim,
-            final short itemsPerResource, final TimeOutThread tthread,
-            final long timeout, final AtomicBoolean exceeded) {
+            final IndexSearcher searcher, final KrillCollection collection,
+            final PrelimCacheKey prelim, final short itemsPerResource,
+            final TimeOutThread tthread, final long timeout,
+            final AtomicBoolean exceeded) {
         return () -> {
-            // Term contexts are not thread-safe: one map per worker
-            final Map<Term, TermContext> contexts = new HashMap<>();
+            // SpanWeights are not thread-safe: one per worker
+            final SpanWeights weights = new SpanWeights(searcher);
             return atomic -> {
-                SearchCacheKey key = new SearchCacheKey(prelim, atomic.reader()
-                        .getCombinedCoreAndDeletesKey().toString());
+                SearchCacheKey key = new SearchCacheKey(prelim,
+                        ReaderKeys.of(atomic.reader()));
                 SearchCacheValue cached = searchCache.getIfPresent(key);
                 if (cached != null)
                     return new long[] { cached.matchCount,
@@ -2143,10 +2189,10 @@ public final class KrillIndex implements IndexInfo {
                 long matches = 0, docs = 0;
                 final FixedBitSet bitset = collection.bits(atomic);
                 if (bitset.nextSetBit(0) != DocIdSetIterator.NO_MORE_DOCS) {
-                    final Spans spans = query.getSpans(atomic, (Bits) bitset,
-                            contexts);
+                    final KrillSpans spans = weights.getSpans(query, atomic,
+                            (Bits) bitset);
                     int oldLocalDocID = -1, counter = 0;
-                    while (spans.next()) {
+                    while (spans.nextMatch()) {
                         if (exceeded.get() || tthread.getTime() > timeout
                                 || isMemoryExceeded(
                                         KrillProperties.maxMemoryMB)) {
@@ -2154,7 +2200,7 @@ public final class KrillIndex implements IndexInfo {
                             return new long[] { matches, docs };
                         };
                         counter++;
-                        int localDocID = spans.doc();
+                        int localDocID = spans.docID();
                         if (localDocID == DocIdSetIterator.NO_MORE_DOCS)
                             break;
                         if (localDocID == oldLocalDocID
@@ -2163,10 +2209,10 @@ public final class KrillIndex implements IndexInfo {
                                 break;
                             if (itemsPerResource > 0
                                     && counter > itemsPerResource) {
-                                if (!spans.skipTo(localDocID + 1))
+                                if (!spans.advanceToMatch(localDocID + 1))
                                     break;
                                 counter = 1;
-                                localDocID = spans.doc();
+                                localDocID = spans.docID();
                             };
                         }
                         else
@@ -2197,7 +2243,6 @@ public final class KrillIndex implements IndexInfo {
 		// Create TermQuery for document
 		TermQuery textSigleQuery = new TermQuery(new Term("textSigle", textSigle));
 
-		Filter filter = (Filter) new QueryWrapperFilter(textSigleQuery);
 
 		if (fields.contains("@all"))
 			fields = null;
@@ -2206,26 +2251,20 @@ public final class KrillIndex implements IndexInfo {
 
         try {
 
+            Weight weight = QueryDocs.createWeight(textSigleQuery,
+                    this.reader().getContext());
+
             // Iterate over all atomic indices and find the matching document
             for (LeafReaderContext atomic : this.reader().leaves()) {
 
 				// Retrieve the single document of interest
-                DocIdSet filterSet = filter.getDocIdSet(atomic, atomic.reader().getLiveDocs());
-
-                DocIdSetIterator filterIterator = filterSet.iterator();
-
-				// No document found
-                if (filterIterator == null)
-                    continue;
-
-
-                // Go to the matching doc - and remember its ID
-                int localDocID = filterIterator.nextDoc();
+                int localDocID = firstLiveDoc(weight, atomic);
 
                 if (localDocID == DocIdSetIterator.NO_MORE_DOCS)
                     continue;
 
-                Document doc = atomic.reader().document(localDocID);
+                Document doc = atomic.reader().storedFields()
+                        .document(localDocID);
                 if (fields == null)
                     metaFields.populateFields(doc);
                 else
@@ -2267,7 +2306,7 @@ public final class KrillIndex implements IndexInfo {
             return "null";
         }
         
-        String hash = this.reader().getCombinedCoreAndDeletesKey().toString();
+        String hash = ReaderKeys.of(this.reader());
         this.indexRevision = Fingerprinter.create(hash);
 
         return this.indexRevision;
@@ -2282,8 +2321,6 @@ public final class KrillIndex implements IndexInfo {
         KrillCollection collection = ks.getCollection();
         collection.setIndex(this);
 
-        // Init term context
-        this.termContexts = new HashMap<Term, TermContext>();
 
         // Get span query
         SpanQuery query = ks.getSpanQuery();
@@ -2303,15 +2340,18 @@ public final class KrillIndex implements IndexInfo {
         try {
 
             // Rewrite query (for regex and wildcard queries)
+            IndexSearcher searcher = new IndexSearcher(this.reader());
             for (Query rewrittenQuery = query.rewrite(
-                    this.reader()); rewrittenQuery != (Query) query; rewrittenQuery = query
-                            .rewrite(this.reader())) {
+                    searcher); rewrittenQuery != (Query) query; rewrittenQuery = query
+                            .rewrite(searcher)) {
                 query = (SpanQuery) rewrittenQuery;
             };
 
             int matchcount = 0;
             String uniqueDocIDString;;
             int uniqueDocID = -1;
+
+            final SpanWeights spanWeights = new SpanWeights(searcher);
 
             // start thread:
             for (LeafReaderContext atomic : this.reader().leaves()) {
@@ -2324,20 +2364,20 @@ public final class KrillIndex implements IndexInfo {
 
                 // PositionsToOffset pto = new PositionsToOffset(atomic, field);
 
-                Spans spans = query.getSpans(atomic, (Bits) bitset,
-                        termContexts);
+                KrillSpans spans = spanWeights.getSpans(query, atomic,
+                        (Bits) bitset);
 
-                IndexReader lreader = atomic.reader();
+                StoredFields storedFields = atomic.reader().storedFields();
 
-                while (spans.next()) {
-                    int localDocID = spans.doc();
+                while (spans.nextMatch()) {
+                    int localDocID = spans.docID();
 
                     // New match
                     // MatchIdentifier possibly needs more
                     /*
                       Match match = new Match();
-                      match.setStartPos(spans.start());
-                      match.setEndPos(spans.end());
+                      match.setStartPos(spans.startPosition());
+                      match.setEndPos(spans.endPosition());
                       
                       // Add payload information to match
                       if (spans.isPayloadAvailable())
@@ -2351,7 +2391,7 @@ public final class KrillIndex implements IndexInfo {
                         };
 
                         // Read document id from index
-                        uniqueDocIDString = lreader.document(localDocID, fields)
+                        uniqueDocIDString = storedFields.document(localDocID, fields)
                                 .get("UID");
 
                         if (uniqueDocIDString != null)
@@ -2399,7 +2439,7 @@ public final class KrillIndex implements IndexInfo {
         Set<String> fingerprints = new HashSet<>(leaves.size() * 2);
         for (LeafReaderContext context : leaves) {
             String fp = Fingerprinter.create(
-                    context.reader().getCombinedCoreAndDeletesKey().toString());
+                    ReaderKeys.of(context.reader()));
             fingerprints.add(fp);
         }
         return fingerprints;
@@ -2423,25 +2463,26 @@ public final class KrillIndex implements IndexInfo {
 
         
         try {
-            final Filter filter = collection.toFilter();
+            final Query query = collection.toQuery();
 
             // Get from filtered index
-            if (filter != null) {
-            
+            if (query != null) {
+
+                final Weight weight = QueryDocs.createWeight(query,
+                        this.reader().getContext());
+
                 // Iterate over all atomic readers and collect occurrences
                 for (LeafReaderContext atomic : this.reader().leaves()) {
 
-                    LeafReader lreader = atomic.reader();
+                    StoredFields storedFields = atomic.reader().storedFields();
 
-                    DocIdSet docids = filter.getDocIdSet(atomic, null);
-                
-                    DocIdSetIterator docs = (docids == null) ? null : docids.iterator();
+                    DocIdSetIterator docs = QueryDocs.iterator(weight, atomic);
 
                     if (docs == null)
                         continue;
                 
                     while (docs.nextDoc() != DocIdSetIterator.NO_MORE_DOCS) {
-                        fieldValue = lreader.document(docs.docID()).get(field);
+                        fieldValue = storedFields.document(docs.docID()).get(field);
                         if (fieldValue != null && fieldValue != "")
                             fieldValues.add(fieldValue);
                     };
@@ -2453,13 +2494,14 @@ public final class KrillIndex implements IndexInfo {
                 for (LeafReaderContext atomic : this.reader().leaves()) {
 
                     LeafReader lreader = atomic.reader();
+                    StoredFields storedFields = lreader.storedFields();
                     Bits live = lreader.getLiveDocs();
 
                     for (int i=0; i<lreader.maxDoc(); i++) {
                         if (live != null && !live.get(i))
                             continue;
                         
-                        Document doc = lreader.document(i);
+                        Document doc = storedFields.document(i);
                         fieldValue = doc.get(field);
                         if (fieldValue != null && fieldValue != "")
                             fieldValues.add(fieldValue);

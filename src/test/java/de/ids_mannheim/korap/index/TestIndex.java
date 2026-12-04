@@ -21,9 +21,7 @@ import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 
 import org.apache.lucene.index.Term;
 import org.apache.lucene.index.TermsEnum;
-import org.apache.lucene.index.TermContext;
 
-import org.apache.lucene.index.DocsAndPositionsEnum;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.IndexWriterConfig;
@@ -39,15 +37,15 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.PhraseQuery;
-import org.apache.lucene.search.NumericRangeQuery;
-import org.apache.lucene.search.spans.Spans;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.SpanOrQuery;
-import org.apache.lucene.search.spans.SpanMultiTermQueryWrapper;
-import org.apache.lucene.search.spans.SpanTermQuery;
-import org.apache.lucene.search.spans.SpanNearQuery;
-import org.apache.lucene.search.spans.SpanNotQuery;
-import org.apache.lucene.search.spans.NearSpansOrdered;
+import de.ids_mannheim.korap.query.spans.KrillSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanOrQuery;
+import org.apache.lucene.queries.spans.SpanMultiTermQueryWrapper;
+import org.apache.lucene.queries.spans.SpanTermQuery;
+import org.apache.lucene.queries.spans.SpanNearQuery;
+import org.apache.lucene.queries.spans.SpanNotQuery;
+import org.apache.lucene.queries.spans.NearSpansOrdered;
 import org.apache.lucene.search.WildcardQuery;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TopScoreDocCollector;
@@ -55,8 +53,7 @@ import org.apache.lucene.search.TopDocs;
 import org.apache.lucene.search.RegexpQuery;
 
 import org.apache.lucene.store.Directory;
-import org.apache.lucene.store.RAMDirectory;
-import org.apache.lucene.store.SimpleFSDirectory; // temporary
+import org.apache.lucene.store.ByteBuffersDirectory;
 
 import org.apache.lucene.util.Version;
 import org.apache.lucene.util.BytesRef;
@@ -71,9 +68,8 @@ import org.junit.runners.JUnit4;
 @RunWith(JUnit4.class)
 public class TestIndex { // extends LuceneTestCase {
     // Create index in RAM
-    //    private Directory index = new RAMDirectory();
 
-    private Directory index = new RAMDirectory();
+    private Directory index = new ByteBuffersDirectory();
 
 
     @Test
@@ -275,7 +271,7 @@ public class TestIndex { // extends LuceneTestCase {
             addDoc(w, i.next());
         };
 
-        assertEquals(3, w.numDocs());
+        assertEquals(3, w.getDocStats().numDocs);
 
         w.close();
 
@@ -291,25 +287,25 @@ public class TestIndex { // extends LuceneTestCase {
         // All texts of text class "news"
         assertEquals(2,
                 searcher.search(new TermQuery(new Term("textClass", "news")),
-                        10).totalHits);
+                        10).totalHits.value());
 
         // textClass
         // All texts of text class "sports"
         assertEquals(2,
                 searcher.search(new TermQuery(new Term("textClass", "sports")),
-                        10).totalHits);
+                        10).totalHits.value());
 
         // TextIndex
         // All docs containing "l:nehmen"
         assertEquals(1,
                 searcher.search(new TermQuery(new Term("text", "l:nehmen")),
-                        10).totalHits);
+                        10).totalHits.value());
 
         // TextIndex
         // All docs containing "s:den"
         assertEquals(2,
                 searcher.search(new TermQuery(new Term("text", "s:den")),
-                        10).totalHits);
+                        10).totalHits.value());
 
         /*
         assertEquals(3,
@@ -317,7 +313,7 @@ public class TestIndex { // extends LuceneTestCase {
                 new TermQuery(
                   new Term("text", "T")
             ), 10
-          ).totalHits
+          ).totalHits.value()
             );
         */
 
@@ -325,64 +321,81 @@ public class TestIndex { // extends LuceneTestCase {
         // All docs containing "s:den" and "l:sie"
         TermQuery s_den = new TermQuery(new Term("text", "s:den"));
         TermQuery l_sie = new TermQuery(new Term("text", "l:sie"));
-        BooleanQuery bool = new BooleanQuery();
-        bool.add(s_den, BooleanClause.Occur.MUST);
-        bool.add(l_sie, BooleanClause.Occur.MUST);
+        BooleanQuery bool = new BooleanQuery.Builder()
+                .add(s_den, BooleanClause.Occur.MUST)
+                .add(l_sie, BooleanClause.Occur.MUST).build();
 
-        assertEquals(1, searcher.search(bool, 10).totalHits);
+        assertEquals(1, searcher.search(bool, 10).totalHits.value());
 
         // BooleanQuery
         // All docs containing "s:den" or "l:sie"
-        bool = new BooleanQuery();
-        bool.add(s_den, BooleanClause.Occur.SHOULD);
-        bool.add(l_sie, BooleanClause.Occur.SHOULD);
-        assertEquals(2, searcher.search(bool, 10).totalHits);
+        bool = new BooleanQuery.Builder()
+                .add(s_den, BooleanClause.Occur.SHOULD)
+                .add(l_sie, BooleanClause.Occur.SHOULD).build();
+        assertEquals(2, searcher.search(bool, 10).totalHits.value());
 
 
         // RegexpQuery
         // All docs containing ".{4}en" (liefen und Hunden)
         RegexpQuery srquery = new RegexpQuery(new Term("text", "s:.{4}en"));
-        assertEquals(2, searcher.search(srquery, 10).totalHits);
+        assertEquals(2, searcher.search(srquery, 10).totalHits.value());
 
         // RegexpQuery
         // All docs containing "E." (Er) (2x)
         srquery = new RegexpQuery(new Term("text", "s:E."));
-        assertEquals(2, searcher.search(srquery, 10).totalHits);
+        assertEquals(2, searcher.search(srquery, 10).totalHits.value());
 
         SpanRegexQueryWrapper ssrquery = new SpanRegexQueryWrapper("text",
                 "s:E.");
-        assertEquals(2, searcher.search(ssrquery.toQuery(), 10).totalHits);
+        assertEquals(2, searcher.search(ssrquery.toQuery(), 10).totalHits.value());
 
 
         // RegexpQuery
         // All docs containing "E." (er) (0x)
         srquery = new RegexpQuery(new Term("text", "s:e."));
-        assertEquals(0, searcher.search(srquery, 10).totalHits);
+        assertEquals(0, searcher.search(srquery, 10).totalHits.value());
 
         ssrquery = new SpanRegexQueryWrapper("text", "s:e.");
-        assertEquals(0, searcher.search(ssrquery.toQuery(), 10).totalHits);
+        assertEquals(0, searcher.search(ssrquery.toQuery(), 10).totalHits.value());
 
         // RegexpQuery
         // All docs containing "E."/i ([Ee]r) (2x)
         srquery = new RegexpQuery(new Term("text", "i:e."));
-        assertEquals(2, searcher.search(srquery, 10).totalHits);
+        assertEquals(2, searcher.search(srquery, 10).totalHits.value());
 
         ssrquery = new SpanRegexQueryWrapper("text", "s:e.", true);
         assertEquals("SpanMultiTermQueryWrapper(text:/i:e./)",
                 ssrquery.toQuery().toString());
-        assertEquals(2, searcher.search(ssrquery.toQuery(), 10).totalHits);
+        assertEquals(2, searcher.search(ssrquery.toQuery(), 10).totalHits.value());
+
+        // A backslash only makes the next character literal,
+        // \D and \r are letters, not character classes
+        ssrquery = new SpanRegexQueryWrapper("text", "s:\\E\\r");
+        assertEquals("SpanMultiTermQueryWrapper(text:/s:Er/)",
+                ssrquery.toQuery().toString());
+        assertEquals(2, searcher.search(ssrquery.toQuery(), 10).totalHits.value());
+
+        ssrquery = new SpanRegexQueryWrapper("text", "s:\\E\\R", true);
+        assertEquals("SpanMultiTermQueryWrapper(text:/i:er/)",
+                ssrquery.toQuery().toString());
+        assertEquals(2, searcher.search(ssrquery.toQuery(), 10).totalHits.value());
+
+        ssrquery = new SpanRegexQueryWrapper("text", "s:\\Dr", true);
+        assertEquals("SpanMultiTermQueryWrapper(text:/i:dr/)",
+                ssrquery.toQuery().toString());
+        assertEquals(0, searcher.search(ssrquery.toQuery(), 10).totalHits.value());
 
         // All docs containing "ng"/x (Angst) (2x)
         srquery = new RegexpQuery(new Term("text", "s:.*ng.*"));
-        assertEquals(2, searcher.search(srquery, 10).totalHits);
+        assertEquals(2, searcher.search(srquery, 10).totalHits.value());
 
         // All docs containing "ng"/x (optional Regex enabled by default)
         srquery = new RegexpQuery(new Term("text", "s:@ng@"));
-        assertEquals(2, searcher.search(srquery, 10).totalHits);
+        assertEquals(2, searcher.search(srquery, 10).totalHits.value());
 
         // All docs containing "@ng@" (no optional query operators enabled)
         ssrquery = new SpanRegexQueryWrapper("text", "s:@ng@");
-        assertEquals(0, searcher.search(ssrquery.toQuery(), 10).totalHits);
+        assertEquals(0, searcher.search(ssrquery.toQuery(), 10).totalHits.value());
 
         // Check http://comments.gmane.org/gmane.comp.jakarta.lucene.user/52283
         // for Carstens question on wildcards
@@ -390,11 +403,11 @@ public class TestIndex { // extends LuceneTestCase {
         // All docs containing ".{4}en" (liefen und Hunden)
         WildcardQuery swquery = new WildcardQuery(new Term("text", "s:*ng*"));
 		assertEquals("text:s:*ng*", swquery.toString());
-		assertEquals(2, searcher.search(swquery, 10).totalHits);
+		assertEquals(2, searcher.search(swquery, 10).totalHits.value());
 
         // [base=angst]
         SpanTermQuery stq = new SpanTermQuery(new Term("text", "l:angst"));
-        assertEquals(2, searcher.search(srquery, 10).totalHits);
+        assertEquals(2, searcher.search(srquery, 10).totalHits.value());
 
         // vor Angst
         // [orth=vor][orth=Angst]
@@ -402,7 +415,7 @@ public class TestIndex { // extends LuceneTestCase {
                 new SpanQuery[] { new SpanTermQuery(new Term("text", "s:vor")),
                         new SpanTermQuery(new Term("text", "s:Angst")) },
                 1, true);
-        assertEquals(1, searcher.search(snquery, 10).totalHits);
+        assertEquals(1, searcher.search(snquery, 10).totalHits.value());
 
         // Spannearquery [p:VVFIN][]{,5}[m:nom:sg:fem]
         snquery = new SpanNearQuery(
@@ -414,7 +427,7 @@ public class TestIndex { // extends LuceneTestCase {
                 true   // inOrder
             // Possible: CollectPayloads
         );
-        assertEquals(1, searcher.search(snquery, 10).totalHits);
+        assertEquals(1, searcher.search(snquery, 10).totalHits.value());
 
 
         // Spannearquery [p:VVFIN][m:acc:sg:masc]
@@ -439,7 +452,7 @@ public class TestIndex { // extends LuceneTestCase {
                 true   // inOrder
             // Possible: CollectPayloads
         );
-        assertEquals(1, searcher.search(snquery, 10).totalHits);
+        assertEquals(1, searcher.search(snquery, 10).totalHits.value());
 
 
         // Spannearquery [p:VVFIN|m:3:sg:past:ind]
@@ -468,7 +481,7 @@ public class TestIndex { // extends LuceneTestCase {
                 false   // inOrder
         // Possible: CollectPayloads
         );
-        assertEquals(2, searcher.search(snquery, 10).totalHits);
+        assertEquals(2, searcher.search(snquery, 10).totalHits.value());
 
         // To make sure, this is not equal:
         // Spannearquery [p:VVFIN & m:3:sg:past:ind]
@@ -485,13 +498,13 @@ public class TestIndex { // extends LuceneTestCase {
                 false   // inOrder
         // Possible: CollectPayloads
         );
-        assertNotEquals(2, searcher.search(snquery, 10).totalHits);
-        // assertEquals(2, searcher.search(snquery, 10).totalHits);
+        assertNotEquals(2, searcher.search(snquery, 10).totalHits.value());
+        // assertEquals(2, searcher.search(snquery, 10).totalHits.value());
 
         // Spannearquery [p:VVFIN & m:3:sg & past:ind]
         SpanSegmentQueryWrapper sniquery = new SpanSegmentQueryWrapper("text",
                 "p:VVFIN", "m:p:3", "m:n:sg", "m:t:past", "m:m:ind");
-        assertEquals(2, searcher.search(sniquery.toQuery(), 10).totalHits);
+        assertEquals(2, searcher.search(sniquery.toQuery(), 10).totalHits.value());
 
 
         // Todo:
@@ -517,11 +530,11 @@ public class TestIndex { // extends LuceneTestCase {
                 true   // inOrder
             // Possible: CollectPayloads
         );
-        assertEquals(1, searcher.search(snquery, 10).totalHits);
+        assertEquals(1, searcher.search(snquery, 10).totalHits.value());
 
         sniquery = new SpanSegmentQueryWrapper("text", "p:VVFIN", "m:p:3",
                 "m:t:past", "m:m:ind", "m:n:sg");
-        assertEquals(2, searcher.search(sniquery.toQuery(), 10).totalHits);
+        assertEquals(2, searcher.search(sniquery.toQuery(), 10).totalHits.value());
 
         // [p = VVFIN & m:p = 3 & m:t = past & m:n != pl] or
         // [p = VVFIN & m:p = 3 & m:t = past & !m:n = pl]
@@ -531,7 +544,7 @@ public class TestIndex { // extends LuceneTestCase {
                 "m:t:past");
         SpanQuery snqquery = new SpanNotQuery(sniquery.toQuery(),
                 new SpanTermQuery(new Term("text", "m:n:pl")));
-        assertEquals(2, searcher.search(snqquery, 10).totalHits);
+        assertEquals(2, searcher.search(snqquery, 10).totalHits.value());
 
         // [p = NN & (m:c: = dat | m:c = acc)]
         snquery = new SpanNearQuery(
@@ -542,23 +555,23 @@ public class TestIndex { // extends LuceneTestCase {
                                         new Term("text", "m:c:acc"))) },
                 -1, false);
 
-        assertEquals(2, searcher.search(snqquery, 10).totalHits);
+        assertEquals(2, searcher.search(snqquery, 10).totalHits.value());
 
         // [p = NN & !(m:c: = nom | m:c = acc)]
         snqquery = new SpanNotQuery(new SpanTermQuery(new Term("text", "p:NN")),
                 new SpanOrQuery(new SpanTermQuery(new Term("text", "m:c:nom")),
                         new SpanTermQuery(new Term("text", "m:c:acc"))));
-        assertEquals(1, searcher.search(snqquery, 10).totalHits);
+        assertEquals(1, searcher.search(snqquery, 10).totalHits.value());
 
         // [p = NN & !(m:c = nom)]
         snqquery = new SpanNotQuery(new SpanTermQuery(new Term("text", "p:NN")),
                 new SpanTermQuery(new Term("text", "m:c:nom")));
-        assertEquals(3, searcher.search(snqquery, 10).totalHits);
+        assertEquals(3, searcher.search(snqquery, 10).totalHits.value());
 
         // [p=NN & !(m:c = acc)]
         snqquery = new SpanNotQuery(new SpanTermQuery(new Term("text", "p:NN")),
                 new SpanTermQuery(new Term("text", "m:c:acc")));
-        assertEquals(2, searcher.search(snqquery, 10).totalHits);
+        assertEquals(2, searcher.search(snqquery, 10).totalHits.value());
 
         // [p=PPER][][p=ART]
         snquery = new SpanNearQuery(
@@ -568,7 +581,7 @@ public class TestIndex { // extends LuceneTestCase {
                                 new SpanTermQuery(new Term("text", "p:ART")) },
                                 0, true), },
                 0, true);
-        assertEquals(1, searcher.search(snquery, 10).totalHits);
+        assertEquals(1, searcher.search(snquery, 10).totalHits.value());
 
 
         // Todo:
@@ -594,21 +607,21 @@ public class TestIndex { // extends LuceneTestCase {
                                 true),
                         new SpanTermQuery(new Term("text", "p:VAFIN")) },
                 0, true);
-        assertEquals(1, searcher.search(snquery, 10).totalHits);
+        assertEquals(1, searcher.search(snquery, 10).totalHits.value());
 
         /*
         http://stackoverflow.com/questions/1311199/finding-the-position-of-search-hits-from-lucene
         */
 
         StringBuilder payloadString = new StringBuilder();
-        Map<Term, TermContext> termContexts = new HashMap<>();
         for (LeafReaderContext atomic : reader.leaves()) {
             Bits bitset = atomic.reader().getLiveDocs();
             //	    Spans spans = NearSpansOrdered();
-            Spans spans = snquery.getSpans(atomic, bitset, termContexts);
+            KrillSpans spans = SpanWeights.forLeaf(atomic)
+                    .getSpans(snquery, atomic, bitset);
 
-            while (spans.next()) {
-                int docid = atomic.docBase + spans.doc();
+            while (spans.nextMatch()) {
+                int docid = atomic.docBase + spans.docID();
                 if (spans.isPayloadAvailable()) {
                     for (byte[] payload : spans.getPayload()) {
                         /* retrieve payload for current matching span */
@@ -624,26 +637,27 @@ public class TestIndex { // extends LuceneTestCase {
 
 
         // [][][p:VAFIN]
-        // without collecting payloads
+        // (Since Lucene 5.3, SpanNearQuery has no option
+        // to not collect payloads anymore)
         snquery = new SpanNearQuery(
                 new SpanQuery[] {
                         new SpanNearQuery(new SpanQuery[] {
                                 new SpanTermQuery(new Term("text", "T")),
                                 new SpanTermQuery(new Term("text", "T")) }, 0,
-                                true, false),
+                                true),
                         new SpanTermQuery(new Term("text", "p:VAFIN")) },
-                0, true, false);
-        assertEquals(1, searcher.search(snquery, 10).totalHits);
+                0, true);
+        assertEquals(1, searcher.search(snquery, 10).totalHits.value());
 
         payloadString = new StringBuilder();
-        termContexts = new HashMap<>();
         for (LeafReaderContext atomic : reader.leaves()) {
             Bits bitset = atomic.reader().getLiveDocs();
             //	    Spans spans = NearSpansOrdered();
-            Spans spans = snquery.getSpans(atomic, bitset, termContexts);
+            KrillSpans spans = SpanWeights.forLeaf(atomic)
+                    .getSpans(snquery, atomic, bitset);
 
-            while (spans.next()) {
-                int docid = atomic.docBase + spans.doc();
+            while (spans.nextMatch()) {
+                int docid = atomic.docBase + spans.docID();
                 for (byte[] payload : spans.getPayload()) {
                     /* retrieve payload for current matching span */
                     payloadString.append(new String(payload));
@@ -662,17 +676,18 @@ public class TestIndex { // extends LuceneTestCase {
         SpanSegmentWithinQuery ssequery = new SpanSegmentWithinQuery(
             "text","s", new SpanSegmentSequenceQuery("text", "T", "T", "p:VAFIN")
             );
-        assertEquals(0, searcher.search(ssequery.toQuery(), 10).totalHits);
+        assertEquals(0, searcher.search(ssequery.toQuery(), 10).totalHits.value());
         
         payloadString = new StringBuilder();
         termContexts = new HashMap<>();
         for (LeafReaderContext atomic : reader.leaves()) {
             Bits bitset = atomic.reader().getLiveDocs();
             // Spans spans = NearSpansOrdered();
-            Spans spans = ssequery.toQuery().getSpans(atomic, bitset, termContexts);
+            KrillSpans spans = KrillSpans.wrap(
+                    ssequery.toQuery().getSpans(atomic, bitset, termContexts));
         
-            while (spans.next()) {
-        	int docid = atomic.docBase + spans.doc();
+            while (spans.nextMatch()) {
+        	int docid = atomic.docBase + spans.docID();
         	for (byte[] payload : spans.getPayload()) {
         	/// retrieve payload for current matching span
         	    payloadString.append(new String(payload));
@@ -687,23 +702,24 @@ public class TestIndex { // extends LuceneTestCase {
             );
         
         assertEquals("for " + ssequery.toQuery(),
-        	     1, searcher.search(ssequery.toQuery(), 10).totalHits);
+        	     1, searcher.search(ssequery.toQuery(), 10).totalHits.value());
         
         payloadString = new StringBuilder();
         termContexts = new HashMap<>();
         for (LeafReaderContext atomic : reader.leaves()) {
             Bits bitset = atomic.reader().getLiveDocs();
             // Spans spans = NearSpansOrdered();
-            Spans spans = ssequery.toQuery().getSpans(atomic, bitset, termContexts);
+            KrillSpans spans = KrillSpans.wrap(
+                    ssequery.toQuery().getSpans(atomic, bitset, termContexts));
         
-            while (spans.next()) {
-        	int docid = atomic.docBase + spans.doc();
+            while (spans.nextMatch()) {
+        	int docid = atomic.docBase + spans.docID();
         	for (byte[] payload : spans.getPayload()) {
         	    // retrieve payload for current matching span
         	    payloadString.append(new String(payload));
         	    payloadString.append(" | ");
         	};
-        	fail("Doc: " + docid + " with " + spans.start() + "-" + spans.end() + " || " + payloadString.toString());
+        	fail("Doc: " + docid + " with " + spans.startPosition() + "-" + spans.endPosition() + " || " + payloadString.toString());
             };
         };
         assertEquals(20, payloadString.length());
@@ -719,7 +735,7 @@ public class TestIndex { // extends LuceneTestCase {
         TopDocs topDocs = is.search(snq, 1);
         Set<String> payloadSet = new HashSet<String>();
         for (int i = 0; i < topDocs.scoreDocs.length; i++) {
-          while (spans.next()) {
+          while (spans.nextMatch()) {
             Collection<byte[]> payloads = spans.getPayload();
         
             for (final byte [] payload : payloads) {

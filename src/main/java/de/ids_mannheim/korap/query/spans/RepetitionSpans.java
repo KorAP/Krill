@@ -10,7 +10,6 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanRepetitionQuery;
@@ -27,7 +26,7 @@ import org.slf4j.LoggerFactory;
 public class RepetitionSpans extends SimpleSpans {
 
     // Logger
-    private final Logger log = LoggerFactory.getLogger(RepetitionSpans.class);
+    private static final Logger log = LoggerFactory.getLogger(RepetitionSpans.class);
 
     // This advices the java compiler to ignore all loggings
     public static final boolean DEBUG = false;
@@ -46,30 +45,31 @@ public class RepetitionSpans extends SimpleSpans {
      *            a SpanRepetitionQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public RepetitionSpans (SpanRepetitionQuery query,
                             LeafReaderContext context, Bits acceptDocs,
-                            Map<Term, TermContext> termContexts)
+                            SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
         this.min = query.getMin();
         this.max = query.getMax();
         matchList = new ArrayList<CandidateSpan>();
         candidates = new ArrayList<CandidateSpan>();
-        hasMoreSpans = firstSpans.next();
     }
+
+
 
 
     @Override
-    public boolean next () throws IOException {
-        isStartEnumeration = false;
-        matchPayload.clear();
-        return advance();
-    }
+    protected void startDocument () {
+        matchList.clear();
+        candidates.clear();
+    };
 
 
+    @Override
     /**
      * Advances the RepetitionSpans to the next match by setting the
      * first element in the matchlist as the current match. When the
@@ -80,8 +80,13 @@ public class RepetitionSpans extends SimpleSpans {
      *         otherwise.
      * @throws IOException
      */
-    private boolean advance () throws IOException {
+    protected boolean nextMatchInDocument () throws IOException {
+        isStartEnumeration = false;
+        matchPayload.clear();
 
+
+        // Candidates left when the operand has no more positions
+        // in this document are dropped
         while (hasMoreSpans || !matchList.isEmpty()) {
             if (!matchList.isEmpty()) {
 
@@ -137,17 +142,17 @@ public class RepetitionSpans extends SimpleSpans {
             }
             i++;
         }
-        while ((hasMoreSpans = firstSpans.next())
-               && startSpan.getDoc() == firstSpans.doc()) {
+        while ((hasMoreSpans = nextInDocument(firstSpans))
+               && startSpan.getDoc() == firstSpans.docID()) {
 
             if (DEBUG) {
                 log.debug("Check adjacency of rep-spans at {}-{}|{}-{} in {}={}={}",
                           prevSpan.getStart(), prevSpan.getEnd(),
-                          firstSpans.start(), firstSpans.end(),
-                          startSpan.getDoc(), firstSpans.doc(), prevSpan.getDoc());
+                          firstSpans.startPosition(), firstSpans.endPosition(),
+                          startSpan.getDoc(), firstSpans.docID(), prevSpan.getDoc());
             };
 
-            if (firstSpans.start() > prevSpan.getEnd()) {
+            if (firstSpans.startPosition() > prevSpan.getEnd()) {
                 candidates.add(new CandidateSpan(firstSpans));
                 break;
             }
@@ -156,12 +161,12 @@ public class RepetitionSpans extends SimpleSpans {
              * ND: This seems to be suboptimal, in cases of searching
              *     for "ab{2,3}c" and a match like "abbbbbbbbbbbbbbbbbbbbbbbbbbc".
              */
-            else if (firstSpans.start() == prevSpan.getEnd()) {
+            else if (firstSpans.startPosition() == prevSpan.getEnd()) {
                 prevSpan = new CandidateSpan(firstSpans);
                 adjacentSpans.add(prevSpan);
             }
 
-            // firstSpan.start() < prevSpan.getEnd()
+            // firstSpan.startPosition() < prevSpan.getEnd()
             else {
                 candidates.add(new CandidateSpan(firstSpans));
             }
@@ -310,44 +315,6 @@ public class RepetitionSpans extends SimpleSpans {
         }
     }
 
-
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (DEBUG) {
-            log.debug("Skip repetitionSpans to {}", target);
-        };
-        matchDocNumber = -1;
-        matchStartPosition = -1;
-        matchEndPosition = -1;
-        if (!candidates.isEmpty()) {
-            Iterator<CandidateSpan> i = candidates.iterator();
-            while (i.hasNext()) {
-                CandidateSpan cs = i.next();
-                if (cs.getDoc() < target) {
-                    i.remove();
-                }
-                else if (cs.getDoc() == target) {
-                    matchList.clear();
-                    return advance();
-                }
-            }
-        }
-        if (hasMoreSpans && firstSpans.doc() < target) {
-            if (!firstSpans.skipTo(target)) {
-                hasMoreSpans = false;
-                return false;
-            }
-            if (DEBUG) {
-                log.debug("Skip firstSpans to {}={} succeed with positions {}-{}",
-                          target,
-                          firstSpans.doc(),
-                          firstSpans.start(),
-                          firstSpans.end());
-            };
-        }
-        matchList.clear();
-        return advance();
-    }
 
 
     @Override

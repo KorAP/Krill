@@ -6,16 +6,15 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
-import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
+import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Query;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.ToStringUtils;
 
 import de.ids_mannheim.korap.query.spans.FocusSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * Modify the span of a match to the boundaries of a certain class.
@@ -103,22 +102,21 @@ public class SpanFocusQuery extends SimpleSpanQuery {
             buffer.append(",sorting");
         }
         buffer.append(')');
-        buffer.append(ToStringUtils.boost(getBoost()));
         return buffer.toString();
     };
 
 
     @Override
     public Spans getSpans (final LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
-        return new FocusSpans(this, context, acceptDocs, termContexts);
+            SpanWeights weights) throws IOException {
+        return new FocusSpans(this, context, acceptDocs, weights);
     };
 
 
     @Override
-    public Query rewrite (IndexReader reader) throws IOException {
+    public Query rewrite (IndexSearcher searcher) throws IOException {
         SpanFocusQuery clone = null;
-        SpanQuery query = (SpanQuery) this.firstClause.rewrite(reader);
+        SpanQuery query = (SpanQuery) this.firstClause.rewrite(searcher);
 
         if (query != this.firstClause) {
             if (clone == null)
@@ -136,8 +134,7 @@ public class SpanFocusQuery extends SimpleSpanQuery {
     @Override
     public SpanFocusQuery clone () {
         SpanFocusQuery spanFocusQuery = new SpanFocusQuery(
-                (SpanQuery) this.firstClause.clone(), this.getClassNumbers());
-        spanFocusQuery.setBoost(getBoost());
+                (SpanQuery) cloneClause(this.firstClause), this.getClassNumbers());
         spanFocusQuery.setMatchTemporaryClass(this.matchTemporaryClass);
         spanFocusQuery.setSorted(this.isSorted);
         spanFocusQuery.setRemoveTemporaryClasses(this.removeTemporaryClasses);
@@ -156,11 +153,12 @@ public class SpanFocusQuery extends SimpleSpanQuery {
 
         if (!this.firstClause.equals(spanFocusQuery.firstClause))
             return false;
-        if (this.getClassNumbers() != spanFocusQuery.getClassNumbers())
+        if (!this.classNumbers.equals(spanFocusQuery.classNumbers))
             return false;
 
-        // Probably not necessary
-        return getBoost() == spanFocusQuery.getBoost();
+        return this.isSorted == spanFocusQuery.isSorted
+                && this.matchTemporaryClass == spanFocusQuery.matchTemporaryClass
+                && this.removeTemporaryClasses == spanFocusQuery.removeTemporaryClasses;
     };
 
 
@@ -169,7 +167,6 @@ public class SpanFocusQuery extends SimpleSpanQuery {
         int result = firstClause.hashCode();
         for (byte number : classNumbers)
             result = 31 * result + number;
-        result += Float.floatToRawIntBits(getBoost());
         return result;
     }
 

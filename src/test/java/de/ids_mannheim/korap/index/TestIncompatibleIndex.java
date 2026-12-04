@@ -9,6 +9,7 @@ import java.nio.file.Path;
 
 import org.apache.lucene.codecs.CodecUtil;
 import org.apache.lucene.index.IndexFormatTooNewException;
+import org.apache.lucene.index.IndexFormatTooOldException;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
 import org.apache.lucene.store.IOContext;
@@ -62,5 +63,12 @@ public class TestIncompatibleIndex {
     @Test
     public void tooNewIndex () throws Exception {
         this.check(999, IndexFormatTooNewException.class);
+    };
+
+
+    // E.g. an index of Krill 0.67 (Lucene 5, segments format 4)
+    @Test
+    public void tooOldIndex () throws Exception {
+        this.check(4, IndexFormatTooOldException.class);
     };
 };

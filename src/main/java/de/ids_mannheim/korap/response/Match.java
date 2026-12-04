@@ -10,9 +10,9 @@ import java.util.*;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanTermQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanTermQuery;
+import de.ids_mannheim.korap.query.spans.KrillSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 import org.apache.lucene.util.Bits;
 import org.apache.lucene.util.FixedBitSet;
 import org.slf4j.Logger;
@@ -30,6 +30,7 @@ import com.fasterxml.jackson.databind.node.TextNode;
 
 import de.ids_mannheim.korap.index.AbstractDocument;
 import de.ids_mannheim.korap.index.PositionsToOffset;
+import de.ids_mannheim.korap.index.TermInfo;
 import de.ids_mannheim.korap.query.SpanElementQuery;
 import de.ids_mannheim.korap.response.match.HighlightCombinator;
 import de.ids_mannheim.korap.response.match.HighlightCombinatorElement;
@@ -144,6 +145,7 @@ public class Match extends AbstractDocument {
 		mirrorIdentifier;
 
     private ObjectNode snippetTokens;
+    private ObjectNode spanView;
     
     private HighlightCombinator snippetArray;
 
@@ -905,6 +907,67 @@ public class Match extends AbstractDocument {
 
         return new int[]{startContext + shrinkLeft, endContext - shrinkRight};
     };
+
+    @JsonIgnore
+    public int[] spanViewContext () {
+        int context = KrillProperties.maxTokenContextSize;
+        return adjustContext(Math.max(0, startPos - context), endPos + context);
+    }
+
+    /**
+     * Offsets are Unicode code points relative to the excerpt. Span endpoints
+     * can fall outside the excerpt so clients can distinguish continuation from
+     * an annotation that actually ends at its edge.
+     */
+    public void setSpanView (int[] context, Set<String> layers, List<TermInfo> spans) {
+        int doc = this.localDocID;
+        PositionsToOffset pto = this.positionsToOffset;
+        for (int pos = context[0]; pos < context[1]; pos++)
+            pto.add(doc, pos);
+
+        int hitStart = pto.start(doc, startPos);
+        int hitEnd = pto.end(doc, endPos - 1);
+        if (hitEnd <= hitStart || !pto.exists(doc, startPos))
+            return;
+
+        int start = hitStart;
+        int end = hitEnd;
+        for (int pos = context[0]; pos < context[1]; pos++) {
+            int tokenEnd = pto.end(doc, pos);
+            if (tokenEnd != -1) {
+                start = Math.min(start, pto.start(doc, pos));
+                end = Math.max(end, tokenEnd);
+            }
+        }
+
+        spanView = mapper.createObjectNode();
+        spanView.put("text", getPrimaryData(start, end));
+        spanView.put("matchStart", hitStart - start);
+        spanView.put("matchEnd", hitEnd - start);
+        ArrayNode available = spanView.putArray("layers");
+        layers.forEach(available::add);
+
+        ArrayNode tokens = spanView.putArray("tokens");
+        for (int pos = context[0]; pos < context[1]; pos++) {
+            int tokenEnd = pto.end(doc, pos);
+            if (tokenEnd != -1)
+                tokens.addArray().add(pto.start(doc, pos) - start).add(tokenEnd - start);
+        }
+
+        ArrayNode annotations = spanView.putArray("spans");
+        for (TermInfo span : spans) {
+            int spanStart = span.getStartChar();
+            int spanEnd = span.getEndChar();
+            if (spanStart < 0 || spanEnd <= spanStart || spanStart >= end || spanEnd <= start)
+                continue;
+            ObjectNode node = annotations.addObject();
+            node.put("layer", span.getFoundry() + "/" + span.getLayer());
+            node.put("label", span.getValue());
+            node.put("start", spanStart - start);
+            node.put("end", spanEnd - start);
+            node.put("depth", Byte.toUnsignedInt(span.getDepth()));
+        }
+    }
 	
 	// Retrieve markers in a certain area
 	public List<int[]> retrieveMarkers (String marker) {
@@ -961,33 +1024,33 @@ public class Match extends AbstractDocument {
 			if (DEBUG)
 				log.trace("Check markers with {}", stq.toString());
 
-			Spans markerSpans = stq.getSpans(
-				atomic, bitset, new HashMap<Term, TermContext>()
-				);
+			KrillSpans markerSpans = SpanWeights.forLeaf(atomic)
+					.getSpans(stq, atomic, bitset);
 
 			// Iterate over all markers
-			while (markerSpans.next() == true) {
+			while (markerSpans.nextMatch() == true) {
 
 				if (DEBUG) {
 					log.debug("There is a marker at {}/{} and we are at {}",
-							  markerSpans.doc(),
-							  markerSpans.start(),
+							  markerSpans.docID(),
+							  markerSpans.startPosition(),
                               this.localDocID);
 				};
 				
 				// Current marker is not in the correct document
-                if (markerSpans.doc() != this.localDocID) {
-                    if (markerSpans.doc() < this.localDocID) {
-                        markerSpans.skipTo(this.localDocID);
+                if (markerSpans.docID() != this.localDocID) {
+                    if (markerSpans.docID() < this.localDocID) {
+                        markerSpans.advanceToMatch(this.localDocID);
                         
                         // No pagebreaks in this document
-                        if (markerSpans.doc() != this.localDocID)
+                        if (markerSpans.docID() != this.localDocID)
                             break;
+
+                        // Go on with the first marker of the document
                     }
                     else {
                         break;
                     };
-                    continue;
                 };
 
 				if (DEBUG)
@@ -995,15 +1058,15 @@ public class Match extends AbstractDocument {
 
 				// There is a marker found - check,
 				// if it is in the correct area
-				if (markerSpans.start() < minStartPos) {
+				if (markerSpans.startPosition() < minStartPos) {
                     
 					// Only the first payload is relevant
 					b = markerSpans.getPayload().iterator().next();
-					start = markerSpans.start();
+					start = markerSpans.startPosition();
 
                     if (DEBUG)
 						log.debug("Marker start position is before match at {}:{}",
-								  markerSpans.start(),
+								  markerSpans.startPosition(),
                                   b);
 					
 				}
@@ -1051,7 +1114,7 @@ public class Match extends AbstractDocument {
 					};
 
 					// b wasn't used yet
-					if (markerSpans.start() <= maxEndPos) {
+					if (markerSpans.startPosition() <= maxEndPos) {
 
 						// Set new marker
 						// Only the first payload is relevant
@@ -1272,8 +1335,8 @@ public class Match extends AbstractDocument {
 
             SpanElementQuery cquery = new SpanElementQuery(field, element);
 
-            Spans contextSpans = cquery.getSpans(atomic, bitset,
-                    new HashMap<Term, TermContext>());
+            KrillSpans contextSpans = SpanWeights.forLeaf(atomic)
+                    .getSpans(cquery, atomic, bitset);
 
             int newStart = -1, newEnd = -1;
             int newStartChar = -1, newEndChar = -1;
@@ -1286,23 +1349,23 @@ public class Match extends AbstractDocument {
             while (true) {
 
                 // Game over
-                if (contextSpans.next() != true)
+                if (contextSpans.nextMatch() != true)
                     break;
 
-                if (contextSpans.doc() != this.localDocID) {
-                    contextSpans.skipTo(this.localDocID);
-                    if (contextSpans.doc() != this.localDocID)
+                if (contextSpans.docID() != this.localDocID) {
+                    contextSpans.advanceToMatch(this.localDocID);
+                    if (contextSpans.docID() != this.localDocID)
                         break;
                 };
 
                 // There's a <context> found -- I'm curious,
                 // if it's closer to the match than everything before
-                if (contextSpans.start() <= this.getStartPos()
-                        && contextSpans.end() >= this.getStartPos()) {
+                if (contextSpans.startPosition() <= this.getStartPos()
+                        && contextSpans.endPosition() >= this.getStartPos()) {
 
                     // Set as newStart
-                    newStart = contextSpans.start() > newStart
-                            ? contextSpans.start() : newStart;
+                    newStart = contextSpans.startPosition() > newStart
+                            ? contextSpans.startPosition() : newStart;
 
                     if (DEBUG)
                         log.trace("NewStart is at {}", newStart);
@@ -1337,8 +1400,8 @@ public class Match extends AbstractDocument {
                 };
 
                 // There's an s found, that ends after the match
-                if (contextSpans.end() >= this.getEndPos()) {
-                    newEnd = contextSpans.end();
+                if (contextSpans.endPosition() >= this.getEndPos()) {
+                    newEnd = contextSpans.endPosition();
 
                     // Get character offset (end)
                     if (newEndChar == 0 && contextSpans.isPayloadAvailable()) {
@@ -2599,6 +2662,9 @@ public class Match extends AbstractDocument {
 
         if (this.hasTokens)
             json.set("tokens", this.getSnippetTokens());
+
+        if (this.spanView != null)
+            json.set("spanView", this.spanView);
 
 		ArrayNode fields = json.putArray("fields");
        

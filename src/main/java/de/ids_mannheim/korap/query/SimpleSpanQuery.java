@@ -2,16 +2,18 @@ package de.ids_mannheim.korap.query;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.apache.lucene.index.IndexReader;
-import org.apache.lucene.index.Term;
+import org.apache.lucene.search.BooleanClause;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.ScoreMode;
 import org.apache.lucene.search.Query;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.SpanTermQuery;
+import org.apache.lucene.search.QueryVisitor;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanTermQuery;
+import org.apache.lucene.queries.spans.SpanWeight;
 
 import de.ids_mannheim.korap.query.spans.AttributeSpans;
 import de.ids_mannheim.korap.query.spans.ElementSpans;
@@ -71,7 +73,19 @@ import de.ids_mannheim.korap.query.spans.ElementSpans;
  * 
  * @author margaretha
  */
-public abstract class SimpleSpanQuery extends SpanQuery implements Cloneable {
+public abstract class SimpleSpanQuery extends SpanQuery implements Cloneable, KrillSpanQuery {
+
+    /**
+     * Krill's queries create their spans themselves (see
+     * {@link KrillSpanQuery}), the weight only hands them out.
+     */
+    @Override
+    public SpanWeight createWeight (IndexSearcher searcher,
+            ScoreMode scoreMode, float boost) throws IOException {
+        return new KrillSpanWeight(this, searcher, scoreMode.needsScores(),
+                boost);
+    };
+
 
     protected SpanQuery firstClause = null, secondClause = null;
     protected List<SpanQuery> clauseList = null;
@@ -297,25 +311,28 @@ public abstract class SimpleSpanQuery extends SpanQuery implements Cloneable {
     }
 
 
-    // For rewriting fuzzy searches like wildcard and regex
-    /** {@inheritDoc} */
+    /**
+     * Visit the clauses of the query. All clauses are visited as
+     * required clauses, even negated ones, so a term collector (as
+     * used by {@link KrillSpanWeight}) gets all terms of the query.
+     */
     @Override
-    public void extractTerms (Set<Term> terms) {
+    public void visit (QueryVisitor visitor) {
+        if (!visitor.acceptField(getField()))
+            return;
 
-        if (terms == null) {
-            throw new IllegalArgumentException("The term set cannot be null.");
-        }
-
+        QueryVisitor v = visitor.getSubVisitor(BooleanClause.Occur.MUST,
+                this);
         if (firstClause != null) {
-            firstClause.extractTerms(terms);
+            firstClause.visit(v);
         }
 
         if (secondClause != null) {
-            secondClause.extractTerms(terms);
+            secondClause.visit(v);
         }
         else if (clauseList != null) {
             for (SpanQuery clause : clauseList) {
-                clause.extractTerms(terms);
+                clause.visit(v);
             }
         }
     };
@@ -323,16 +340,16 @@ public abstract class SimpleSpanQuery extends SpanQuery implements Cloneable {
 
     /** {@inheritDoc} */
     @Override
-    public Query rewrite (IndexReader reader) throws IOException {
+    public Query rewrite (IndexSearcher searcher) throws IOException {
         SimpleSpanQuery clone = null;
         if (firstClause != null) {
-            clone = updateClone(reader, clone, firstClause, 1);
+            clone = updateClone(searcher, clone, firstClause, 1);
         }
         if (secondClause != null) {
-            clone = updateClone(reader, clone, secondClause, 2);
+            clone = updateClone(searcher, clone, secondClause, 2);
         }
         else if (clauseList != null) {
-            clone = updateClone(reader, clone, clauseList);
+            clone = updateClone(searcher, clone, clauseList);
         }
         return (clone != null ? clone : this);
     }
@@ -343,19 +360,19 @@ public abstract class SimpleSpanQuery extends SpanQuery implements Cloneable {
      * the clone,
      * and return the clone.
      * 
-     * @param reader
+     * @param searcher
      * @param clone
      * @param spanQueries
      * @return a SimpleSpanQuery
      * @throws IOException
      */
-    private SimpleSpanQuery updateClone (IndexReader reader,
+    private SimpleSpanQuery updateClone (IndexSearcher searcher,
             SimpleSpanQuery clone, List<SpanQuery> spanQueries)
             throws IOException {
 
         for (int i = 0; i < spanQueries.size(); i++) {
             final SpanQuery query = (SpanQuery) spanQueries.get(i)
-                    .rewrite(reader);
+                    .rewrite(searcher);
             if (!query.equals(spanQueries.get(i))) {
                 if (clone == null)
                     clone = clone();
@@ -371,17 +388,17 @@ public abstract class SimpleSpanQuery extends SpanQuery implements Cloneable {
      * the first
      * or the second child {@link SpanQuery} of the clone.
      * 
-     * @param reader
+     * @param searcher
      * @param clone
      * @param sq
      * @param clauseNumber
      * @return a SimpleSpanQuery
      * @throws IOException
      */
-    private SimpleSpanQuery updateClone (IndexReader reader,
+    private SimpleSpanQuery updateClone (IndexSearcher searcher,
             SimpleSpanQuery clone, SpanQuery sq, int clauseNumber)
             throws IOException {
-        final SpanQuery query = (SpanQuery) sq.rewrite(reader);
+        final SpanQuery query = (SpanQuery) sq.rewrite(searcher);
         if (!query.equals(sq)) {
             if (clone == null)
                 clone = clone();
@@ -441,11 +458,28 @@ public abstract class SimpleSpanQuery extends SpanQuery implements Cloneable {
             }
         }
         hc ^= (hc << 31) | (hc >>> 3);
-        hc += Float.floatToRawIntBits(getBoost());
         return hc;
     };
 
 
     public abstract SimpleSpanQuery clone ();
 
+
+    /**
+     * Clone a clause for the clone of a query. Krill's queries are
+     * cloned, as rewriting a clone replaces their clauses. Lucene's
+     * queries are immutable (and have no <tt>clone()</tt> since
+     * Lucene 6), so they are shared.
+     * 
+     * @param clause
+     *            A clause, may be <tt>null</tt>.
+     * @return The clone of a query of Krill, or the clause itself.
+     */
+    protected static SpanQuery cloneClause (SpanQuery clause) {
+        if (clause instanceof SimpleSpanQuery)
+            return ((SimpleSpanQuery) clause).clone();
+        if (clause instanceof SpanWithinQuery)
+            return ((SpanWithinQuery) clause).clone();
+        return clause;
+    };
 }

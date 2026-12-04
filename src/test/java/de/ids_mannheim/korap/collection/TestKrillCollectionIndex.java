@@ -7,8 +7,8 @@ import static org.junit.Assert.assertTrue;
 import java.io.IOException;
 
 import org.apache.lucene.index.Term;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.SpanTermQuery;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanTermQuery;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -59,6 +59,45 @@ public class TestKrillCollectionIndex {
         assertEquals(1, kc.getErrors().size());
         assertEquals(StatusCodes.UNABLE_TO_PARSE_JSON, kc.getErrors().get(0).getCode());
     }
+
+
+    @Test
+    public void testIndexWithDeletedDocuments () throws IOException {
+        ki = new KrillIndex();
+        ki.addDoc(createDoc1());
+        ki.addDoc(createDoc2());
+        ki.addDoc(createDoc3());
+        ki.commit();
+
+        // Delete the document of Peter
+        assertTrue(ki.delDocs("author", "Peter"));
+        ki.commit();
+
+        CollectionBuilder cb = new CollectionBuilder();
+        KrillCollection kcn = new KrillCollection(ki);
+
+        // All documents are about reisen
+        kcn.fromBuilder(cb.term("textClass", "reisen"));
+        assertEquals(2, kcn.docCount());
+
+        kcn.fromBuilder(cb.term("author", "Peter"));
+        assertEquals(0, kcn.docCount());
+
+        kcn.fromBuilder(cb.re("author", "P.*"));
+        assertEquals(0, kcn.docCount());
+
+        // Negations do not bring back deleted documents
+        kcn.fromBuilder(cb.term("author", "Frank").not());
+        assertEquals(1, kcn.docCount());
+
+        kcn.fromBuilder(cb.orGroup().with(cb.term("author", "Frank"))
+                .with(cb.term("author", "Peter")));
+        assertEquals(1, kcn.docCount());
+
+        kcn.fromBuilder(cb.andGroup().with(cb.term("textClass", "reisen"))
+                .with(cb.term("author", "Frank").not()));
+        assertEquals(1, kcn.docCount());
+    };
 
 
     @Test
@@ -199,6 +238,10 @@ public class TestKrillCollectionIndex {
 		// No optional regex support enabled
 		kcn.fromBuilder(cb.re("author", "@an@"));
         assertEquals(0, kcn.docCount());
+
+        // A backslash only makes the next character literal
+        kcn.fromBuilder(cb.re("author", ".*\\a\\n.*"));
+        assertEquals(2, kcn.docCount());
         
 		// Kultur & Reisen,
 		// Reisen & Finanzen,
@@ -306,7 +349,7 @@ public class TestKrillCollectionIndex {
                     )
                 )
             );
-        assertEquals("AndGroup(QueryWrapperFilter(textClass:/reis.*/) AndGroup(-author:Frank -author:Sebastian))", kcn.toString());
+        assertEquals("AndGroup(textClass:/reis.*/ AndGroup(-author:Frank -author:Sebastian))", kcn.toString());
         assertEquals(1, kcn.docCount());
     };
 
@@ -382,7 +425,7 @@ public class TestKrillCollectionIndex {
                     )
                 )
             );
-        assertEquals("AndGroup(QueryWrapperFilter(textClass:/reis../) AndGroup(-author:Frank -author:Sebastian))", kcn.toString());
+        assertEquals("AndGroup(textClass:/reis../ AndGroup(-author:Frank -author:Sebastian))", kcn.toString());
         assertEquals(1, kcn.docCount());
     };
 
@@ -450,7 +493,7 @@ public class TestKrillCollectionIndex {
                 cb.re("textClass", "reis..")
                 )
             );
-        assertEquals("AndGroup(AndGroup(-author:Sebastian -author:Frank) QueryWrapperFilter(textClass:/reis../))", kcn.toString());
+        assertEquals("AndGroup(AndGroup(-author:Sebastian -author:Frank) textClass:/reis../)", kcn.toString());
         assertEquals(1, kcn.docCount());
     };  
     
@@ -752,7 +795,7 @@ public class TestKrillCollectionIndex {
         assertEquals(1, kcn.docCount());
 
 		kcn.fromBuilder(cb.text("text", "Der alte Mann"));
-		assertEquals("QueryWrapperFilter(text:\"der alte mann\")", kcn.toString());
+		assertEquals("text:\"der alte mann\"", kcn.toString());
         assertEquals(1, kcn.docCount());
 	};
 

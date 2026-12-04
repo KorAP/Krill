@@ -7,8 +7,7 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanDistanceQuery;
@@ -32,15 +31,15 @@ public class UnorderedTokenDistanceSpans extends UnorderedDistanceSpans {
      *            a SpanDistanceQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public UnorderedTokenDistanceSpans (SpanDistanceQuery query,
                                         LeafReaderContext context,
                                         Bits acceptDocs,
-                                        Map<Term, TermContext> termContexts)
+                                        SpanWeights weights)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
     }
 
 
@@ -48,28 +47,24 @@ public class UnorderedTokenDistanceSpans extends UnorderedDistanceSpans {
     protected boolean prepareLists () throws IOException {
 
         if (firstSpanList.isEmpty() && secondSpanList.isEmpty()) {
-            if (hasMoreFirstSpans && hasMoreSecondSpans
-                    && ensureSameDoc(firstSpans, secondSpans)) {
+            if (hasMoreFirstSpans && hasMoreSecondSpans) {
                 firstSpanList.add(new CandidateSpan(firstSpans));
                 secondSpanList.add(new CandidateSpan(secondSpans));
-                currentDocNum = firstSpans.doc();
-                hasMoreFirstSpans = firstSpans.next();
-                hasMoreSecondSpans = secondSpans.next();
+                hasMoreFirstSpans = nextInDocument(firstSpans);
+                hasMoreSecondSpans = nextInDocument(secondSpans);
             }
             else {
                 hasMoreSpans = false;
                 return false;
             }
         }
-        else if (firstSpanList.isEmpty() && hasMoreFirstSpans
-                && firstSpans.doc() == currentDocNum) {
+        else if (firstSpanList.isEmpty() && hasMoreFirstSpans) {
             firstSpanList.add(new CandidateSpan(firstSpans));
-            hasMoreFirstSpans = firstSpans.next();
+            hasMoreFirstSpans = nextInDocument(firstSpans);
         }
-        else if (secondSpanList.isEmpty() && hasMoreSecondSpans
-                && secondSpans.doc() == currentDocNum) {
+        else if (secondSpanList.isEmpty() && hasMoreSecondSpans) {
             secondSpanList.add(new CandidateSpan(secondSpans));
-            hasMoreSecondSpans = secondSpans.next();
+            hasMoreSecondSpans = nextInDocument(secondSpans);
         }
         return true;
     }
@@ -77,15 +72,15 @@ public class UnorderedTokenDistanceSpans extends UnorderedDistanceSpans {
 
     @Override
     protected boolean setCandidateList (List<CandidateSpan> candidateList,
-            Spans candidate, boolean hasMoreCandidates,
+            KrillSpans candidate, boolean hasMoreCandidates,
             List<CandidateSpan> targetList) throws IOException {
 
         if (!targetList.isEmpty()) {
             CandidateSpan target = targetList.get(0);
-            while (hasMoreCandidates && candidate.doc() == target.getDoc()
+            while (hasMoreCandidates
                     && isWithinMaxDistance(target, candidate)) {
                 candidateList.add(new CandidateSpan(candidate));
-                hasMoreCandidates = candidate.next();
+                hasMoreCandidates = nextInDocument(candidate);
             }
         }
         return hasMoreCandidates;
@@ -106,15 +101,16 @@ public class UnorderedTokenDistanceSpans extends UnorderedDistanceSpans {
      *         the maximum distance, <code>false</code> otherwise.
      */
     protected boolean isWithinMaxDistance (CandidateSpan target,
-            Spans candidate) {
+            KrillSpans candidate) {
         // left candidate
-        if (candidate.end() < target.getStart()
-                && candidate.end() + maxDistance <= target.getStart()) {
+        if (candidate.endPosition() < target.getStart()
+                && candidate.endPosition() + maxDistance <= target.getStart()) {
             return false;
         }
         // right candidate
-        if (candidate.start() > target.getEnd()
-                && target.getEnd() + maxDistance <= candidate.start()) {
+        if (candidate.startPosition() > target.getEnd()
+                && target.getEnd() + maxDistance <= candidate
+                        .startPosition()) {
             return false;
         }
         return true;

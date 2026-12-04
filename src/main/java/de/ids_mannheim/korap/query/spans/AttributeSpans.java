@@ -9,9 +9,8 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.Spans;
-import org.apache.lucene.search.spans.TermSpans;
+import org.apache.lucene.queries.spans.Spans;
+import org.apache.lucene.queries.spans.TermSpans;
 import org.apache.lucene.util.Bits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,8 +40,12 @@ import de.ids_mannheim.korap.query.SpanAttributeQuery;
 public class AttributeSpans extends SimpleSpans {
 
     private List<CandidateAttributeSpan> candidateList;
-    private int currentDoc, currentPosition;
     private boolean isFinish;
+
+    // Start position of the child that is not collected yet,
+    // NO_MORE_POSITIONS when the child has no more positions
+    // in the current document
+    private int childStart = -1;
 
     public static enum PayloadTypeIdentifier {
         TERM_ATTRIBUTE(16), ELEMENT_ATTRIBUTE(17), RELATION_ATTRIBUTE(18);
@@ -71,60 +74,98 @@ public class AttributeSpans extends SimpleSpans {
      *            a spanAttributeQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public AttributeSpans (SpanAttributeQuery spanAttributeQuery,
                            LeafReaderContext context, Bits acceptDocs,
-                           Map<Term, TermContext> termContexts)
+                           SpanWeights weights)
             throws IOException {
-        super(spanAttributeQuery, context, acceptDocs, termContexts);
+        super(spanAttributeQuery, context, acceptDocs, weights);
         this.hasSpanId = true;
-
+        this.hasMoreSpans = true;
         candidateList = new ArrayList<>();
-        hasMoreSpans = firstSpans.next();
-        if (hasMoreSpans) {
-            currentDoc = firstSpans.doc();
-            currentPosition = firstSpans.start();
-        }
+    }
+
+
+
+    @Override
+    public int docID () {
+        return matchDocNumber;
     }
 
 
     @Override
-    public boolean next () throws IOException {
+    public int nextDoc () throws IOException {
         isStartEnumeration = false;
+        return this.enterDoc(firstSpans.nextDoc());
+    }
+
+
+    @Override
+    public int advance (int target) throws IOException {
+        isStartEnumeration = false;
+        return this.enterDoc(firstSpans.advance(target));
+    }
+
+
+    // Position the child on the first attribute of the new document
+    private int enterDoc (int doc) throws IOException {
+        candidateList.clear();
         matchPayload.clear();
-        return advance();
+        matchDocNumber = doc;
+        matchStartPosition = -1;
+        matchEndPosition = -1;
+        if (doc == NO_MORE_DOCS) {
+            hasMoreSpans = false;
+            childStart = NO_MORE_POSITIONS;
+            matchStartPosition = NO_MORE_POSITIONS;
+            matchEndPosition = NO_MORE_POSITIONS;
+        }
+        else {
+            childStart = firstSpans.nextStartPosition();
+        };
+        return doc;
     }
 
 
     /**
      * Moves to the next match by checking the candidate match list or
      * setting the list first when it is empty.
-     * 
-     * @return true if a match is found
-     * @throws IOException
      */
-    private boolean advance () throws IOException {
-        while (hasMoreSpans || !candidateList.isEmpty()) {
-            if (!candidateList.isEmpty()) {
-                // set the current match from the first CandidateAttributeSpan
-                // in the candidate list
-                CandidateAttributeSpan cs = candidateList.get(0);
-                this.matchDocNumber = cs.getDoc();
-                this.matchStartPosition = cs.getStart();
-                this.matchEndPosition = cs.getEnd();
-                this.setSpanId(cs.getSpanId()); // referentId
-                candidateList.remove(0);
-                return true;
-            }
-            else {
-                setCandidateList();
-                currentDoc = firstSpans.doc();
-                currentPosition = firstSpans.start();
-            }
-        }
-        return false;
+    @Override
+    public int nextStartPosition () throws IOException {
+        matchPayload.clear();
+
+        if (candidateList.isEmpty()) {
+            if (childStart == NO_MORE_POSITIONS) {
+                matchStartPosition = NO_MORE_POSITIONS;
+                matchEndPosition = NO_MORE_POSITIONS;
+                return NO_MORE_POSITIONS;
+            };
+            setCandidateList();
+        };
+
+        // set the current match from the first CandidateAttributeSpan
+        // in the candidate list
+        CandidateAttributeSpan cs = candidateList.get(0);
+        this.matchStartPosition = cs.getStart();
+        this.matchEndPosition = cs.getEnd();
+        this.setSpanId(cs.getSpanId()); // referentId
+        candidateList.remove(0);
+        return this.matchStartPosition;
+    }
+
+
+    @Override
+    public int startPosition () {
+        return matchStartPosition;
+    }
+
+
+    @Override
+    public int endPosition () {
+        return matchEndPosition;
     }
 
 
@@ -137,12 +178,11 @@ public class AttributeSpans extends SimpleSpans {
      * @throws IOException
      */
     private void setCandidateList () throws IOException {
+        final int position = childStart;
 
-        while (hasMoreSpans && firstSpans.doc() == currentDoc
-                && firstSpans.start() == currentPosition) {
-
+        while (childStart == position) {
             candidateList.add(createCandidateSpan());
-            hasMoreSpans = firstSpans.next();
+            childStart = firstSpans.nextStartPosition();
         }
 
         Collections.sort(candidateList);
@@ -176,7 +216,7 @@ public class AttributeSpans extends SimpleSpans {
 
         // Associated with a milestone element
         else {
-            end = firstSpans.start();
+            end = firstSpans.startPosition();
         }
 
         return new CandidateAttributeSpan(firstSpans, payloadTypeIdentifier,
@@ -206,21 +246,6 @@ public class AttributeSpans extends SimpleSpans {
      */
     public void setFinish (boolean isFinish) {
         this.isFinish = isFinish;
-    }
-
-
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (hasMoreSpans && (firstSpans.doc() < target)) {
-            if (!firstSpans.skipTo(target)) {
-                candidateList.clear();
-                return false;
-            }
-        }
-        setCandidateList();
-        matchPayload.clear();
-        isStartEnumeration = false;
-        return advance();
     }
 
 
@@ -261,7 +286,7 @@ public class AttributeSpans extends SimpleSpans {
          *            belongs to.
          * @throws IOException
          */
-        public CandidateAttributeSpan (Spans span, byte payloadTypeIdenfitier,
+        public CandidateAttributeSpan (KrillSpans span, byte payloadTypeIdenfitier,
                                        short spanId, int elementEnd)
                 throws IOException {
             super(span);

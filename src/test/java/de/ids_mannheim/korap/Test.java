@@ -6,13 +6,15 @@ import java.io.IOException;
 import static org.junit.Assert.*;
 
 import de.ids_mannheim.korap.index.MultiTermTokenStream;
+import de.ids_mannheim.korap.index.StoredTokenStreamField;
 import de.ids_mannheim.korap.index.MultiTermToken;
 import de.ids_mannheim.korap.util.CorpusDataException;
 
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.document.StringField;
-import org.apache.lucene.document.IntField;
+import org.apache.lucene.document.IntPoint;
+import org.apache.lucene.document.StoredField;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.FieldType;
 import org.apache.lucene.index.IndexWriter;
@@ -43,8 +45,9 @@ public class Test {
 
         // Integer fields
         for (String s : strInt) {
-            doc.add(new IntField(s, Integer.parseInt(m.get(s)),
-                    Field.Store.YES));
+            int val = Integer.parseInt(m.get(s));
+            doc.add(new StoredField(s, val));
+            doc.add(new IntPoint(s, val));
         };
 
         FieldType textFieldWithTermVectors = new FieldType(
@@ -54,12 +57,10 @@ public class Test {
         textFieldWithTermVectors.setStoreTermVectorPositions(true);
         textFieldWithTermVectors.setStoreTermVectorPayloads(true);
 
-        Field textFieldAnalyzed = new Field("text", m.get("textStr"),
-                textFieldWithTermVectors);
-
         MultiTermTokenStream ts = getTermVector(m.get("text"));
 
-        textFieldAnalyzed.setTokenStream(ts);
+        Field textFieldAnalyzed = new StoredTokenStreamField("text",
+                m.get("textStr"), ts, textFieldWithTermVectors);
 
         doc.add(textFieldAnalyzed);
 

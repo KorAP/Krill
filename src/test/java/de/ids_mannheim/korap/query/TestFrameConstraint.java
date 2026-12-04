@@ -5,7 +5,7 @@ import static org.junit.Assert.assertEquals;
 import java.io.IOException;
 import java.util.Collection;
 
-import org.apache.lucene.search.spans.Spans;
+import de.ids_mannheim.korap.query.spans.KrillSpans;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -260,7 +260,7 @@ public class TestFrameConstraint {
                 fc1._constellation(new TestSpans(5, 6), new TestSpans(2, 4)));
     };
 
-    private class TestSpans extends Spans {
+    private class TestSpans extends KrillSpans {
         private int s, e;
 
 
@@ -272,32 +272,38 @@ public class TestFrameConstraint {
 
 
         @Override
-        public int doc () {
+        public int docID () {
             return 0;
         };
 
 
         @Override
-        public int start () {
+        public int nextDoc () {
+            return 0;
+        };
+
+
+        @Override
+        public int advance (int target) {
+            return 0;
+        };
+
+
+        @Override
+        public int nextStartPosition () {
             return this.s;
         };
 
 
         @Override
-        public int end () {
+        public int startPosition () {
+            return this.s;
+        };
+
+
+        @Override
+        public int endPosition () {
             return this.e;
-        };
-
-
-        @Override
-        public boolean skipTo (int target) {
-            return true;
-        };
-
-
-        @Override
-        public boolean next () {
-            return true;
         };
 
 

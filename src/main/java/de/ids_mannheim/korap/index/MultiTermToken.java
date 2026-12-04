@@ -32,7 +32,7 @@ public class MultiTermToken {
     // This advices the java compiler to ignore all loggings
     public static final boolean DEBUG = false;
     private static final Logger log = LoggerFactory
-            .getLogger(MultiTermTokenStream.class);
+            .getLogger(MultiTermToken.class);
 
 
     /**

@@ -183,6 +183,32 @@ possible:
 java -cp Krill-Server.jar org.apache.lucene.index.CheckIndex -exorcise /path/to/indexDir
 ```
 
+## Upgrading to Krill 1.0
+
+Krill 1.0 is based on Lucene 10, which only opens indices created with
+Lucene 9 or later. Indices created with earlier versions of Krill
+(based on Lucene 5) cannot be opened anymore; `CheckIndex` reports
+them as too old. They have to be rebuilt from the KorAP JSON sources
+with the `Indexer` of Krill 1.0:
+
+```
+java -jar Krill-Indexer.jar -c <properties file> \
+     -i <input paths> -o <new index directory>
+```
+
+The fingerprints of the rebuilt indices change, so cached results,
+e.g. the `krill_cache` of Kustvakt, have to be invalidated.
+
+Krill 1.0 reports an index of an earlier version when it is opened
+(i.e. when Kustvakt starts) with an error in the log, and every search
+fails with error 600 ("Unable to read index"), asking users to contact
+the administrators. Applications get the reason with
+`KrillIndex.getIndexFormatError()`; Kustvakt uses it to tell its
+administrators whether to upgrade Kustvakt or to rebuild the index
+with the Krill-Indexer included in its Docker image
+(`docker run --rm -v <sources>:/in -v <new index>:/out korap/kustvakt:<version> Krill-Indexer.jar -i /in -o /out`).
+Krill 0.67.1 and later report indices of Krill 1.0 the same way.
+
 ## Caveats
 
 Krill operates on tokens and is limited to a single tokenization stream.

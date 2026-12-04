@@ -67,7 +67,7 @@ public class MultiTerm implements Comparable<MultiTerm> {
             Pattern.compile("(?<!\\\\)\\#");
 
     private static final Logger log = LoggerFactory
-            .getLogger(MultiTermTokenStream.class);
+            .getLogger(MultiTerm.class);
 
 
     /**

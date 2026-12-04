@@ -8,8 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.apache.lucene.index.Term;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.SpanTermQuery;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanTermQuery;
 import org.junit.Test;
 
 import de.ids_mannheim.korap.Krill;
@@ -17,6 +17,7 @@ import de.ids_mannheim.korap.KrillIndex;
 import de.ids_mannheim.korap.query.SpanAttributeQuery;
 import de.ids_mannheim.korap.query.SpanElementQuery;
 import de.ids_mannheim.korap.query.SpanNextQuery;
+import de.ids_mannheim.korap.query.SpanSegmentQuery;
 import de.ids_mannheim.korap.query.SpanWithAttributeQuery;
 import de.ids_mannheim.korap.query.wrap.SpanQueryWrapper;
 import de.ids_mannheim.korap.response.Result;
@@ -593,5 +594,79 @@ public class TestAttributeIndex {
                 krill.getSpanQuery().toString());
         Result kr = krill.apply(ki);
         assertEquals(6, kr.getTotalResults());
+    }
+
+
+    /**
+     * A negated attribute only excludes elements of its own
+     * document, even if an element in an earlier document has the
+     * same position and id.
+     */
+    @Test
+    public void testNegatedAttributeInLaterDocument () throws IOException {
+        // The div of doc-0 has no attribute
+        fd = new FieldDocument();
+        fd.addString("ID", "doc-0");
+        fd.addTV("base", "ab", "[(0-1)s:a|_1$<i>0<i>1|"
+                + "<>:div$<b>64<i>0<i>1<i>1<b>0<s>1]"
+                + "[(1-2)s:b|_2$<i>1<i>2]");
+        ki.addDoc(fd);
+
+        // The div of doc-1 has the same position and id,
+        // and the negated attribute
+        fd = new FieldDocument();
+        fd.addString("ID", "doc-1");
+        fd.addTV("base", "ab", "[(0-1)s:a|_1$<i>0<i>1|"
+                + "<>:div$<b>64<i>0<i>1<i>1<b>0<s>1|"
+                + "@:class=book$<b>17<s>1<i>1]"
+                + "[(1-2)s:b|_2$<i>1<i>2]");
+        ki.addDoc(fd);
+        ki.commit();
+
+        SpanAttributeQuery saq = new SpanAttributeQuery(
+                new SpanTermQuery(new Term("base", "@:class=book")), true,
+                true);
+        SpanQuery sq = new SpanWithAttributeQuery(
+                new SpanElementQuery("base", "div"), saq, true);
+
+        kr = ki.search(sq, (short) 10);
+        assertEquals(1, kr.getTotalResults());
+        assertEquals("doc-0", kr.getMatch(0).getDocID());
+    }
+
+
+    /**
+     * An attribute without an element (a single attribute) can be
+     * skipped to another document, e.g. by a segment query.
+     */
+    @Test
+    public void testSingleAttributeSkipTo () throws IOException {
+        // The attribute of doc-0 belongs to an element a, not to a div
+        fd = new FieldDocument();
+        fd.addString("ID", "doc-0");
+        fd.addTV("base", "ab", "[(0-1)s:a|_1$<i>0<i>1|"
+                + "<>:a$<b>64<i>0<i>1<i>1<b>0<s>1|"
+                + "@:class=book$<b>17<s>1<i>1]"
+                + "[(1-2)s:b|_2$<i>1<i>2]");
+        ki.addDoc(fd);
+
+        fd = new FieldDocument();
+        fd.addString("ID", "doc-1");
+        fd.addTV("base", "ab", "[(0-1)s:a|_1$<i>0<i>1|"
+                + "<>:div$<b>64<i>0<i>1<i>1<b>0<s>1|"
+                + "@:class=book$<b>17<s>1<i>1]"
+                + "[(1-2)s:b|_2$<i>1<i>2]");
+        ki.addDoc(fd);
+        ki.commit();
+
+        SpanAttributeQuery saq = new SpanAttributeQuery(
+                new SpanTermQuery(new Term("base", "@:class=book")), true);
+        SpanQuery sq = new SpanSegmentQuery(
+                new SpanElementQuery("base", "div"),
+                new SpanWithAttributeQuery(saq, true));
+
+        kr = ki.search(sq, (short) 10);
+        assertEquals(1, kr.getTotalResults());
+        assertEquals("doc-1", kr.getMatch(0).getDocID());
     }
 }

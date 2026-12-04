@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import org.apache.lucene.index.Term;
+import org.apache.lucene.search.QueryVisitor;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -43,17 +44,17 @@ public class TestSpanElementQuery {
     // Every element query has to report its own term,
     // independent of other element queries created later
     @Test
-    public void spanElementQueryExtractTerms () {
+    public void spanElementQueryVisitTerms () {
         SpanElementQuery sQuery = new SpanElementQuery("tokens", "s");
         SpanElementQuery pQuery = new SpanElementQuery("tokens", "p");
 
         Set<Term> terms = new HashSet<>();
-        sQuery.extractTerms(terms);
+        sQuery.visit(QueryVisitor.termCollector(terms));
         assertEquals(1, terms.size());
         assertTrue(terms.contains(new Term("tokens", "<>:s")));
 
         terms.clear();
-        pQuery.extractTerms(terms);
+        pQuery.visit(QueryVisitor.termCollector(terms));
         assertEquals(1, terms.size());
         assertTrue(terms.contains(new Term("tokens", "<>:p")));
 
@@ -61,8 +62,8 @@ public class TestSpanElementQuery {
         SpanElementQuery pClone = (SpanElementQuery) pQuery.clone();
         new SpanElementQuery("base", "x");
         terms.clear();
-        sQuery.extractTerms(terms);
-        pClone.extractTerms(terms);
+        sQuery.visit(QueryVisitor.termCollector(terms));
+        pClone.visit(QueryVisitor.termCollector(terms));
         assertEquals(2, terms.size());
         assertTrue(terms.contains(new Term("tokens", "<>:s")));
         assertTrue(terms.contains(new Term("tokens", "<>:p")));

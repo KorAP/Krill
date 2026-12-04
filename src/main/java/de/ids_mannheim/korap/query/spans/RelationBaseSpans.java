@@ -5,7 +5,6 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SimpleSpanQuery;
@@ -44,14 +43,14 @@ public abstract class RelationBaseSpans extends SimpleSpans {
      *            {@link SpanRelationQuery}.
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public RelationBaseSpans (SimpleSpanQuery spanWithIdQuery,
                               LeafReaderContext context, Bits acceptDocs,
-                              Map<Term, TermContext> termContexts)
+                              SpanWeights weights)
             throws IOException {
-        super(spanWithIdQuery, context, acceptDocs, termContexts);
+        super(spanWithIdQuery, context, acceptDocs, weights);
         this.hasSpanId = true;
     }
 

@@ -2,26 +2,38 @@ package de.ids_mannheim.korap.query;
 
 // Based on SpanNearQuery
 import java.io.IOException;
-import java.util.Map;
-import java.util.Set;
 
-import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.LeafReaderContext;
-import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
+import org.apache.lucene.search.BooleanClause;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.ScoreMode;
 import org.apache.lucene.search.Query;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.search.QueryVisitor;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanWeight;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.ToStringUtils;
 
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 import de.ids_mannheim.korap.query.spans.WithinSpans;
 
 
 /**
  * Matches spans that are within certain elements.
  */
-public class SpanWithinQuery extends SpanQuery implements Cloneable {
+public class SpanWithinQuery extends SpanQuery implements Cloneable, KrillSpanQuery {
+
+    /**
+     * Krill's queries create their spans themselves (see
+     * {@link KrillSpanQuery}), the weight only hands them out.
+     */
+    @Override
+    public SpanWeight createWeight (IndexSearcher searcher,
+            ScoreMode scoreMode, float boost) throws IOException {
+        return new KrillSpanWeight(this, searcher, scoreMode.needsScores(),
+                boost);
+    };
+
     private SpanQuery wrap;
     private SpanQuery embedded;
     public String field;
@@ -111,8 +123,14 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
 
 
     @Override
-    public void extractTerms (Set<Term> terms) {
-        embedded.extractTerms(terms);
+    public void visit (QueryVisitor visitor) {
+        if (!visitor.acceptField(field))
+            return;
+
+        QueryVisitor v = visitor.getSubVisitor(BooleanClause.Occur.MUST,
+                this);
+        wrap.visit(v);
+        embedded.visit(v);
     };
 
 
@@ -126,7 +144,6 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
         buffer.append(", ");
         buffer.append(embedded.toString(field));
         buffer.append(")");
-        buffer.append(ToStringUtils.boost(getBoost()));
         return buffer.toString();
     };
 
@@ -154,8 +171,8 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
 
     @Override
     public Spans getSpans (final LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
-        return (Spans) new WithinSpans(this, context, acceptDocs, termContexts,
+            SpanWeights weights) throws IOException {
+        return (Spans) new WithinSpans(this, context, acceptDocs, weights,
                 this.flag);
     };
 
@@ -164,11 +181,11 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
      * Rewrite query in case it includes regular expressions or wildcards
      */
     @Override
-    public Query rewrite (IndexReader reader) throws IOException {
+    public Query rewrite (IndexSearcher searcher) throws IOException {
         SpanWithinQuery clone = null;
 
         // Does the embedded query needs a rewrite?
-        SpanQuery query = (SpanQuery) embedded.rewrite(reader);
+        SpanQuery query = (SpanQuery) embedded.rewrite(searcher);
         if (query != embedded) {
             if (clone == null)
                 clone = this.clone();
@@ -176,7 +193,7 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
         };
 
         // Does the wrap query needs a rewrite?
-        query = (SpanQuery) wrap.rewrite(reader);
+        query = (SpanQuery) wrap.rewrite(searcher);
         if (query != wrap) {
             if (clone == null)
                 clone = this.clone();
@@ -194,9 +211,8 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
     @Override
     public SpanWithinQuery clone () {
         SpanWithinQuery spanWithinQuery = new SpanWithinQuery(
-                (SpanQuery) wrap.clone(), (SpanQuery) embedded.clone(),
+                (SpanQuery) SimpleSpanQuery.cloneClause(wrap), (SpanQuery) SimpleSpanQuery.cloneClause(embedded),
                 this.flag, this.collectPayloads);
-        spanWithinQuery.setBoost(getBoost());
         return spanWithinQuery;
     };
 
@@ -220,7 +236,7 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
         if (!embedded.equals(spanWithinQuery.embedded))
             return false;
 
-        return getBoost() == spanWithinQuery.getBoost();
+        return true;
     };
 
 
@@ -231,7 +247,6 @@ public class SpanWithinQuery extends SpanQuery implements Cloneable {
         result = embedded.hashCode();
         result += wrap.hashCode();
         result ^= (result << 4) | (result >>> 29);
-        result += Float.floatToRawIntBits(getBoost());
         return result;
     };
 };

@@ -4,17 +4,16 @@ import java.io.IOException;
 import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
-import org.apache.lucene.index.IndexReader;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
+import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Query;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
-import org.apache.lucene.search.spans.TermSpans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
+import org.apache.lucene.queries.spans.TermSpans;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.ToStringUtils;
 
 import de.ids_mannheim.korap.query.spans.NextSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /*
  * Based on SpanNearQuery
@@ -87,17 +86,16 @@ public class SpanNextQuery extends SimpleSpanQuery implements Cloneable {
     @Override
     // TODO: 5.3 removes getSpans fro SpanQuery ... oh, well ...
     public Spans getSpans (final LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
-        return (Spans) new NextSpans(this, context, acceptDocs, termContexts);
+            SpanWeights weights) throws IOException {
+        return (Spans) new NextSpans(this, context, acceptDocs, weights);
     }
 
 
     @Override
     public SpanNextQuery clone () {
         SpanNextQuery spanNextQuery = new SpanNextQuery(
-                (SpanQuery) firstClause.clone(),
-                (SpanQuery) secondClause.clone(), collectPayloads);
-        spanNextQuery.setBoost(getBoost());
+                (SpanQuery) cloneClause(firstClause),
+                (SpanQuery) cloneClause(secondClause), collectPayloads);
         return spanNextQuery;
     }
 
@@ -106,11 +104,11 @@ public class SpanNextQuery extends SimpleSpanQuery implements Cloneable {
      * Rewrite query in case it includes regular expressions or wildcards
      */
     @Override
-    public Query rewrite (IndexReader reader) throws IOException {
+    public Query rewrite (IndexSearcher searcher) throws IOException {
         SpanNextQuery clone = null;
 
         // Does the first clause needs a rewrite?
-        SpanQuery query = (SpanQuery) firstClause.rewrite(reader);
+        SpanQuery query = (SpanQuery) firstClause.rewrite(searcher);
         if (query != firstClause) {
             if (clone == null)
                 clone = this.clone();
@@ -118,7 +116,7 @@ public class SpanNextQuery extends SimpleSpanQuery implements Cloneable {
         };
 
         // Does the second clause needs a rewrite?
-        query = (SpanQuery) secondClause.rewrite(reader);
+        query = (SpanQuery) secondClause.rewrite(searcher);
         if (query != secondClause) {
             if (clone == null)
                 clone = this.clone();
@@ -141,7 +139,6 @@ public class SpanNextQuery extends SimpleSpanQuery implements Cloneable {
         sb.append(", ");
         sb.append(secondClause.toString(field));
         sb.append(")");
-        sb.append(ToStringUtils.boost(getBoost()));
         return sb.toString();
     }
 
@@ -163,7 +160,7 @@ public class SpanNextQuery extends SimpleSpanQuery implements Cloneable {
         if (!secondClause.equals(spanNextQuery.secondClause))
             return false;
 
-        return getBoost() == spanNextQuery.getBoost();
+        return true;
     }
 
 
@@ -172,7 +169,6 @@ public class SpanNextQuery extends SimpleSpanQuery implements Cloneable {
         int result;
         result = firstClause.hashCode() + secondClause.hashCode();
         result ^= (result << 31) | (result >>> 2); // reversible
-        result += Float.floatToRawIntBits(getBoost());
         return result;
     }
 }

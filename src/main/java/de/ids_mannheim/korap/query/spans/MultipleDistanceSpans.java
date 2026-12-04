@@ -1,12 +1,13 @@
 package de.ids_mannheim.korap.query.spans;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanMultipleDistanceQuery;
@@ -46,7 +47,7 @@ public class MultipleDistanceSpans extends DistanceSpans {
      *            a SpanMultipleDistanceQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @param firstSpans
      *            the firstspans
      * @param secondSpans
@@ -62,32 +63,45 @@ public class MultipleDistanceSpans extends DistanceSpans {
      */
     public MultipleDistanceSpans (SpanMultipleDistanceQuery query,
                                   LeafReaderContext context, Bits acceptDocs,
-                                  Map<Term, TermContext> termContexts,
+                                  SpanWeights weights,
                                   Spans firstSpans, Spans secondSpans,
                                   boolean isOrdered, boolean exclusion)
             throws IOException {
-        super(query, context, acceptDocs, termContexts);
+        super(query, context, acceptDocs, weights);
         this.isOrdered = isOrdered;
         this.exclusion = exclusion;
         x = (DistanceSpans) firstSpans;
         y = (DistanceSpans) secondSpans;
-        hasMoreSpans = x.next() && y.next();
     }
 
 
     @Override
-    public boolean next () throws IOException {
-        isStartEnumeration = false;
-        matchPayload.clear();
-        return advance();
+    protected KrillSpans driver () {
+        return x;
+    }
+
+
+    @Override
+    protected List<? extends KrillSpans> requiredOperands () {
+        return Collections.singletonList(y);
+    }
+
+
+    @Override
+    protected void startDocument () throws IOException {
+        if (hasMoreSpans)
+            hasMoreSpans = nextInDocument(y);
     }
 
 
     /**
-     * Finds the next match.
+     * Finds the next match in the current document.
      */
-    protected boolean advance () throws IOException {
-        while (hasMoreSpans && ensureSameDoc(x, y)) {
+    @Override
+    protected boolean nextMatchInDocument () throws IOException {
+        isStartEnumeration = false;
+        matchPayload.clear();
+        while (hasMoreSpans) {
             if (findMatch()) {
                 moveForward();
                 return true;
@@ -105,20 +119,22 @@ public class MultipleDistanceSpans extends DistanceSpans {
      */
     private void moveForward () throws IOException {
         if (isOrdered) {
-            if (x.end() < y.end()
-                    || (x.end() == y.end() && x.start() < y.start()))
-                hasMoreSpans = x.next();
+            if (x.endPosition() < y.endPosition()
+                    || (x.endPosition() == y.endPosition()
+                            && x.startPosition() < y.startPosition()))
+                hasMoreSpans = nextInDocument(x);
             else
-                hasMoreSpans = y.next();
+                hasMoreSpans = nextInDocument(y);
         }
         // The matches of unordered distance spans are ordered by the 
         // start position
         else {
-            if (x.start() < y.start()
-                    || (x.start() == y.start() && x.end() < y.end()))
-                hasMoreSpans = x.next();
+            if (x.startPosition() < y.startPosition()
+                    || (x.startPosition() == y.startPosition()
+                            && x.endPosition() < y.endPosition()))
+                hasMoreSpans = nextInDocument(x);
             else
-                hasMoreSpans = y.next();
+                hasMoreSpans = nextInDocument(y);
         }
     }
 
@@ -180,27 +196,16 @@ public class MultipleDistanceSpans extends DistanceSpans {
      *            together, <code>false</code> otherwise.
      */
     private void setMatchProperties (DistanceSpans span, boolean exclusion) {
-        matchStartPosition = span.start();
-        matchEndPosition = span.end();
-        matchDocNumber = span.doc();
-        matchPayload = span.matchPayload;
+        matchStartPosition = span.startPosition();
+        matchEndPosition = span.endPosition();
+        matchDocNumber = span.docID();
+        // Copy the payload, the span clears its own when it is moved
+        // forward
+        matchPayload.addAll(span.matchPayload);
 
         setMatchFirstSpan(span.getMatchFirstSpan());
         if (!exclusion)
             setMatchSecondSpan(span.getMatchSecondSpan());
-    }
-
-
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (hasMoreSpans && (y.doc() < target)) {
-            if (!y.skipTo(target)) {
-                return false;
-            }
-        }
-        matchPayload.clear();
-        isStartEnumeration = false;
-        return advance();
     }
 
 

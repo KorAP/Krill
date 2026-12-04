@@ -10,7 +10,6 @@ import java.util.TreeSet;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.util.Bits;
 
 import org.slf4j.Logger;
@@ -39,7 +38,7 @@ public class ExpandedSpans extends SimpleSpans {
     private long matchCost;
 
     // Logger
-    private final Logger log = LoggerFactory.getLogger(ExpandedSpans.class);
+    private static final Logger log = LoggerFactory.getLogger(ExpandedSpans.class);
 
     // This advices the java compiler to ignore all loggings
     public static final boolean DEBUG = false;
@@ -53,30 +52,31 @@ public class ExpandedSpans extends SimpleSpans {
      *            a SpanExpansionQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public ExpandedSpans (SpanExpansionQuery spanExpansionQuery,
                           LeafReaderContext context, Bits acceptDocs,
-                          Map<Term, TermContext> termContexts)
+                          SpanWeights weights)
             throws IOException {
-        super(spanExpansionQuery, context, acceptDocs, termContexts);
+        super(spanExpansionQuery, context, acceptDocs, weights);
         this.min = spanExpansionQuery.getMin();
         this.max = spanExpansionQuery.getMax();
         this.direction = spanExpansionQuery.getDirection();
         this.classNumber = spanExpansionQuery.getClassNumber();
 
         candidateSpans = new ArrayList<CandidateSpan>();
-        hasMoreSpans = firstSpans.next();
     }
+
+
 
     @Override
-    public boolean next () throws IOException {
-        matchPayload.clear();
-        isStartEnumeration = false;
-        return advance();
-    }
+    protected void startDocument () {
+        candidateSpans.clear();
+    };
 
+
+    @Override
     /**
      * Advances the ExpandedSpans to the next match by setting the
      * first element
@@ -88,7 +88,9 @@ public class ExpandedSpans extends SimpleSpans {
      *         otherwise.
      * @throws IOException
      */
-    private boolean advance () throws IOException {
+    protected boolean nextMatchInDocument () throws IOException {
+        matchPayload.clear();
+        isStartEnumeration = false;
         while (candidateSpans.size() > 0 || hasMoreSpans) {
             if (candidateSpans.size() > 0) {
                 CandidateSpan cs = candidateSpans.get(0);
@@ -126,20 +128,20 @@ public class ExpandedSpans extends SimpleSpans {
 
                 counter = max;
                 while (counter >= min) {
-                    start = firstSpans.start() - counter;
+                    start = firstSpans.startPosition() - counter;
                     if (start >= 0) {
-                        cs = new CandidateSpan(start, firstSpans.end(),
-                                firstSpans.doc(), firstSpans.cost(),
-                                createPayloads(start, firstSpans.start()));
+                        cs = new CandidateSpan(start, firstSpans.endPosition(),
+                                firstSpans.docID(), firstSpans.cost(),
+                                createPayloads(start, firstSpans.startPosition()));
 
                         candidateSpans.add(cs);
                     }
                     counter--;
                 }
 
-                int lastPosition = firstSpans.start();
-                if (hasMoreSpans && (hasMoreSpans = firstSpans.next())) {
-                    start = Math.max(0, firstSpans.start() - max);
+                int lastPosition = firstSpans.startPosition();
+                if (hasMoreSpans && (hasMoreSpans = nextInDocument(firstSpans))) {
+                    start = Math.max(0, firstSpans.startPosition() - max);
                     if (DEBUG) {
                         log.debug("next candidate start: " + start + ", lastPosition "
                                   + lastPosition);
@@ -158,21 +160,21 @@ public class ExpandedSpans extends SimpleSpans {
                 while (counter <= max) {
                     // TODO: How do I know if the end is already too far
                     // (over the end of the doc)?
-                    end = firstSpans.end() + counter;
-                    cs = new CandidateSpan(firstSpans.start(), end,
-                            firstSpans.doc(), firstSpans.cost(),
-                            createPayloads(firstSpans.end(), end));
+                    end = firstSpans.endPosition() + counter;
+                    cs = new CandidateSpan(firstSpans.startPosition(), end,
+                            firstSpans.docID(), firstSpans.cost(),
+                            createPayloads(firstSpans.endPosition(), end));
                     candidateSpans.add(cs);
                     counter++;
                 }
 
                 int lastPosition = end;
-                if (hasMoreSpans && (hasMoreSpans = firstSpans.next())) {
+                if (hasMoreSpans && (hasMoreSpans = nextInDocument(firstSpans))) {
                     if (DEBUG) {
-                        log.debug("next candidate start: " + firstSpans.start()
+                        log.debug("next candidate start: " + firstSpans.startPosition()
                                   + ", lastPosition " + lastPosition);
                     };
-                    if (firstSpans.start() <= lastPosition) {
+                    if (firstSpans.startPosition() <= lastPosition) {
                         continueCandidateLoop = true;
                     }
                 }
@@ -241,17 +243,6 @@ public class ExpandedSpans extends SimpleSpans {
         matchCost = candidateSpan.getCost();
     }
 
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (hasMoreSpans && (firstSpans.doc() < target)) {
-            if (!firstSpans.skipTo(target)) {
-                hasMoreSpans = false;
-                return false;
-            }
-        }
-        matchPayload.clear();
-        return advance();
-    }
 
     @Override
     public long cost () {

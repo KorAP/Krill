@@ -3,9 +3,9 @@ package de.ids_mannheim.korap.query.wrap;
 import java.util.ArrayList;
 import java.util.Iterator;
 
-import org.apache.lucene.search.spans.SpanNotQuery;
-import org.apache.lucene.search.spans.SpanOrQuery;
-import org.apache.lucene.search.spans.SpanQuery;
+import org.apache.lucene.queries.spans.SpanNotQuery;
+import org.apache.lucene.queries.spans.SpanOrQuery;
+import org.apache.lucene.queries.spans.SpanQuery;
 
 import de.ids_mannheim.korap.query.SpanSegmentQuery;
 import de.ids_mannheim.korap.util.QueryException;
@@ -238,12 +238,11 @@ public class SpanSegmentQueryWrapper extends SpanQueryWrapper {
             return (SpanQuery) list.get(0).toFragmentQuery();
         };
 
-        Iterator<SpanQueryWrapper> clause = list.iterator();
-        SpanOrQuery soquery = new SpanOrQuery(clause.next().toFragmentQuery());
-        while (clause.hasNext()) {
-            soquery.addClause(clause.next().toFragmentQuery());
+        SpanQuery[] clauses = new SpanQuery[list.size()];
+        for (int i = 0; i < clauses.length; i++) {
+            clauses[i] = list.get(i).toFragmentQuery();
         };
-        return (SpanQuery) soquery;
+        return (SpanQuery) new SpanOrQuery(clauses);
     };
 
 

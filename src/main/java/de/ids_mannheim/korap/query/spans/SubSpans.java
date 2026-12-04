@@ -7,7 +7,6 @@ import java.util.PriorityQueue;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.SpanSubspanQuery;
@@ -30,7 +29,7 @@ import org.slf4j.LoggerFactory;
 public class SubSpans extends SimpleSpans {
 
     // Logger
-    private final Logger log = LoggerFactory.getLogger(SubSpans.class);
+    private static final Logger log = LoggerFactory.getLogger(SubSpans.class);
 
     // This advices the java compiler to ignore all loggings
     public static final boolean DEBUG = false;
@@ -51,13 +50,13 @@ public class SubSpans extends SimpleSpans {
      *            a SpanSubspanQuery
      * @param context
      * @param acceptDocs
-     * @param termContexts
+     * @param weights
      * @throws IOException
      */
     public SubSpans (SpanSubspanQuery subspanQuery, LeafReaderContext context,
-                     Bits acceptDocs, Map<Term, TermContext> termContexts)
+                     Bits acceptDocs, SpanWeights weights)
             throws IOException {
-        super(subspanQuery, context, acceptDocs, termContexts);
+        super(subspanQuery, context, acceptDocs, weights);
         this.startOffset = subspanQuery.getStartOffset();
         this.length = subspanQuery.getLength();
         this.matchPayload = new ArrayList<byte[]>(6);
@@ -68,35 +67,32 @@ public class SubSpans extends SimpleSpans {
             log.trace("Init SubSpan at {} with length {}", this.startOffset,
                     this.length);
         };
-        hasMoreSpans = firstSpans.next();
     }
+
+
 
     @Override
-    public boolean next () throws IOException {
-        isStartEnumeration = false;
-        return advance();
-    }
+    protected void startDocument () {
+        candidates.clear();
+        currentDoc = firstSpans.docID();
+    };
 
-    /**
-     * Advances the SubSpans to the next match.
-     * 
-     * @return <code>true</code> if a match is found,
-     *         <code>false</code> otherwise.
-     * @throws IOException
-     */
-    private boolean advance () throws IOException {
+
+    @Override
+    protected boolean nextMatchInDocument () throws IOException {
+        isStartEnumeration = false;
         while (hasMoreSpans || candidates.size() > 0) {
-            CandidateSpan cs = new CandidateSpan(firstSpans);
             if (startOffset > 0) {
+                CandidateSpan cs = new CandidateSpan(firstSpans);
                 if (findMatch(cs)) {
                     setMatch(cs);
-                    hasMoreSpans = firstSpans.next();
+                    hasMoreSpans = nextInDocument(firstSpans);
                     return true;
                 }
-                hasMoreSpans = firstSpans.next();
+                hasMoreSpans = nextInDocument(firstSpans);
             }
             else if (candidates.isEmpty()) {
-                currentDoc = firstSpans.doc();
+                currentDoc = firstSpans.docID();
                 collectCandidates();
             }
             else {
@@ -111,7 +107,7 @@ public class SubSpans extends SimpleSpans {
     private void collectCandidates () throws IOException {
 
         while (hasMoreSpans && candidates.size() < windowSize
-                && firstSpans.doc() == currentDoc) {
+                && firstSpans.docID() == currentDoc) {
             CandidateSpan cs;
             if (findMatch(cs = new CandidateSpan(firstSpans))) {
                 if (cs.getDoc() == prevDoc && cs.getStart() < prevStart) {
@@ -125,7 +121,7 @@ public class SubSpans extends SimpleSpans {
                     candidates.add(cs);
                 }
             }
-            hasMoreSpans = firstSpans.next();
+            hasMoreSpans = nextInDocument(firstSpans);
         }
     }
 
@@ -138,15 +134,15 @@ public class SubSpans extends SimpleSpans {
 
         // Check at span ending
         if (this.startOffset < 0) {
-            cs.setStart(firstSpans.end() + startOffset);
-            if (cs.getStart() < firstSpans.start()) {
-                cs.setStart(firstSpans.start());
+            cs.setStart(firstSpans.endPosition() + startOffset);
+            if (cs.getStart() < firstSpans.startPosition()) {
+                cs.setStart(firstSpans.startPosition());
             };
         }
         // Check at span beginning
         else {
-            cs.setStart(firstSpans.start() + startOffset);
-            if (cs.getStart() >= firstSpans.end()) {
+            cs.setStart(firstSpans.startPosition() + startOffset);
+            if (cs.getStart() >= firstSpans.endPosition()) {
                 return false;
             }
         }
@@ -154,12 +150,12 @@ public class SubSpans extends SimpleSpans {
         // Find end position of span
         if (this.length > 0) {
             cs.setEnd(cs.getStart() + this.length);
-            if (cs.getEnd() > firstSpans.end()) {
-                cs.setEnd(firstSpans.end());
+            if (cs.getEnd() > firstSpans.endPosition()) {
+                cs.setEnd(firstSpans.endPosition());
             }
         }
         else {
-            cs.setEnd(firstSpans.end());
+            cs.setEnd(firstSpans.endPosition());
         }
 
         // Claer payloads of candidatespan
@@ -173,7 +169,7 @@ public class SubSpans extends SimpleSpans {
             cs.getPayloads().add(payload.clone());
         };
 
-        cs.setDoc(firstSpans.doc());
+        cs.setDoc(firstSpans.docID());
 
         if (DEBUG) {
             log.trace(
@@ -195,24 +191,6 @@ public class SubSpans extends SimpleSpans {
         matchPayload.addAll(cs.getPayloads());
     }
 
-    @Override
-    public boolean skipTo (int target) throws IOException {
-        if (candidates.size() > 0) {
-            CandidateSpan cs;
-            while ((cs = candidates.poll()) != null) {
-                if (cs.getDoc() == target) {
-                    return next();
-                }
-            }
-        }
-        if (firstSpans.doc() == target) {
-            return next();
-        }
-        if (firstSpans.doc() < target && firstSpans.skipTo(target)) {
-            return next();
-        }
-        return advance();
-    }
 
     @Override
     public long cost () {

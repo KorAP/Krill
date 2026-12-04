@@ -6,13 +6,12 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.ToStringUtils;
 
 import de.ids_mannheim.korap.query.spans.MultipleDistanceSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * SpanMultipleDistanceQuery matches two spans with respect to a list
@@ -111,11 +110,10 @@ public class SpanMultipleDistanceQuery extends SimpleSpanQuery {
     @Override
     public SpanMultipleDistanceQuery clone () {
         SpanMultipleDistanceQuery query = new SpanMultipleDistanceQuery(
-                (SpanQuery) firstClause.clone(),
-                (SpanQuery) secondClause.clone(), this.constraints,
+                (SpanQuery) cloneClause(firstClause),
+                (SpanQuery) cloneClause(secondClause), this.constraints,
                 this.isOrdered, collectPayloads);
 
-        query.setBoost(getBoost());
         return query;
     }
 
@@ -148,7 +146,6 @@ public class SpanMultipleDistanceQuery extends SimpleSpanQuery {
                 sb.append(", ");
         }
         sb.append("])");
-        sb.append(ToStringUtils.boost(getBoost()));
         return sb.toString();
     }
 
@@ -162,7 +159,7 @@ public class SpanMultipleDistanceQuery extends SimpleSpanQuery {
      */
     @Override
     public Spans getSpans (LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
+            SpanWeights weights) throws IOException {
 
         SpanDistanceQuery sdq, sdq2;
         Spans ds, ds2;
@@ -171,16 +168,16 @@ public class SpanMultipleDistanceQuery extends SimpleSpanQuery {
 
         sdq = new SpanDistanceQuery(firstClause, secondClause,
                 constraints.get(0), collectPayloads);
-        ds = sdq.getSpans(context, acceptDocs, termContexts);
+        ds = weights.getSpans(sdq, context, acceptDocs);
 
         for (int i = 1; i < constraints.size(); i++) {
             sdq2 = new SpanDistanceQuery(firstClause, secondClause,
                     constraints.get(i), collectPayloads);
-            ds2 = sdq2.getSpans(context, acceptDocs, termContexts);
+            ds2 = weights.getSpans(sdq2, context, acceptDocs);
 
             exclusion = sdq.isExclusion() && sdq2.isExclusion();
             mds = new MultipleDistanceSpans(this, context, acceptDocs,
-                    termContexts, ds, ds2, isOrdered, exclusion);
+                    weights, ds, ds2, isOrdered, exclusion);
             ds = mds;
         }
 

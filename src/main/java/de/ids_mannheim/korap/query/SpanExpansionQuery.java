@@ -5,14 +5,14 @@ import java.util.Map;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanQuery;
-import org.apache.lucene.search.spans.Spans;
-import org.apache.lucene.search.spans.TermSpans;
+import org.apache.lucene.queries.spans.SpanQuery;
+import org.apache.lucene.queries.spans.Spans;
+import org.apache.lucene.queries.spans.TermSpans;
 import org.apache.lucene.util.Bits;
 
 import de.ids_mannheim.korap.query.spans.ExpandedExclusionSpans;
 import de.ids_mannheim.korap.query.spans.ExpandedSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * SpanExpansionQuery makes a span longer by stretching out the start
@@ -254,22 +254,21 @@ public class SpanExpansionQuery extends SimpleSpanQuery {
             sq = new SpanExpansionQuery(firstClause, min, max, direction,
                     classNumber, collectPayloads);
         }
-        //sq.setBoost(sq.getBoost());
         return sq;
     }
 
 
     @Override
     public Spans getSpans (LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
+            SpanWeights weights) throws IOException {
 
         //	      Temporary:
         if (isExclusion)
             return new ExpandedExclusionSpans(this, context, acceptDocs,
-                    termContexts);
+                    weights);
         else
 
-            return new ExpandedSpans(this, context, acceptDocs, termContexts);
+            return new ExpandedSpans(this, context, acceptDocs, weights);
     }
 
 

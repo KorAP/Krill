@@ -1,19 +1,16 @@
 package de.ids_mannheim.korap.query;
 
 import java.io.IOException;
-import java.util.Map;
-import java.util.Set;
 
 import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.Term;
-import org.apache.lucene.index.TermContext;
-import org.apache.lucene.search.spans.SpanTermQuery;
-import org.apache.lucene.search.spans.Spans;
-import org.apache.lucene.search.spans.TermSpans;
+import org.apache.lucene.queries.spans.SpanTermQuery;
+import org.apache.lucene.queries.spans.Spans;
+import org.apache.lucene.queries.spans.TermSpans;
 import org.apache.lucene.util.Bits;
-import org.apache.lucene.util.ToStringUtils;
 
 import de.ids_mannheim.korap.query.spans.ElementSpans;
+import de.ids_mannheim.korap.query.spans.SpanWeights;
 
 /**
  * SpanElementQuery retrieves {@link ElementSpans} which are special
@@ -48,7 +45,6 @@ import de.ids_mannheim.korap.query.spans.ElementSpans;
  * @author margaretha
  */
 public final class SpanElementQuery extends SimpleSpanQuery {
-    private final Term elementTerm;
     private String elementStr;
 
 
@@ -63,15 +59,14 @@ public final class SpanElementQuery extends SimpleSpanQuery {
      */
     public SpanElementQuery (String field, String term) {
         super(new SpanTermQuery(new Term(field, "<>:" + term)), true);
-        this.elementTerm = ((SpanTermQuery) this.getFirstClause()).getTerm();
         this.elementStr = term;
     };
 
 
     @Override
     public Spans getSpans (final LeafReaderContext context, Bits acceptDocs,
-            Map<Term, TermContext> termContexts) throws IOException {
-        return new ElementSpans(this, context, acceptDocs, termContexts);
+            SpanWeights weights) throws IOException {
+        return new ElementSpans(this, context, acceptDocs, weights);
     };
 
 
@@ -103,14 +98,7 @@ public final class SpanElementQuery extends SimpleSpanQuery {
     public SimpleSpanQuery clone () {
         SpanElementQuery sq = new SpanElementQuery(this.getField(),
                 this.getElementStr());
-        sq.setBoost(this.getBoost());
         return sq;
-    };
-
-
-    @Override
-    public void extractTerms (Set<Term> terms) {
-        terms.add(elementTerm);
     };
 
 
@@ -118,7 +106,6 @@ public final class SpanElementQuery extends SimpleSpanQuery {
     public String toString (String field) {
         StringBuilder buffer = new StringBuilder("<");
         buffer.append(getField()).append(':').append(elementStr);
-        buffer.append(ToStringUtils.boost(getBoost()));
         return buffer.append(" />").toString();
     };
 

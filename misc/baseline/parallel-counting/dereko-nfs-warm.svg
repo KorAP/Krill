@@ -1,0 +1,101 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='576.00pt' height='273.60pt' viewBox='0 0 576.00 273.60'>
+<g class='svglite'>
+<defs>
+  <style type='text/css'><![CDATA[
+    .svglite line, .svglite polyline, .svglite polygon, .svglite path, .svglite rect, .svglite circle {
+      fill: none;
+      stroke: #000000;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-miterlimit: 10.00;
+    }
+    .svglite text {
+      white-space: pre;
+    }
+    .svglite g.glyphgroup path {
+      fill: inherit;
+      stroke: none;
+    }
+  ]]></style>
+</defs>
+<rect width='100%' height='100%' style='stroke: none; fill: #FCFCFB;'/>
+<defs>
+  <clipPath id='cpMC4wMHw1NzYuMDB8MC4wMHwyNzMuNjA='>
+    <rect x='0.00' y='0.00' width='576.00' height='273.60' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMC4wMHw1NzYuMDB8MC4wMHwyNzMuNjA=)'>
+<rect x='0.000000000000064' y='0.00' width='576.00' height='273.60' style='stroke-width: 1.07; stroke: none; fill: #FCFCFB;' />
+</g>
+<defs>
+  <clipPath id='cpNzcuOTl8NTcwLjUyfDQ0LjY4fDIyOC40Nw=='>
+    <rect x='77.99' y='44.68' width='492.53' height='183.80' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpNzcuOTl8NTcwLjUyfDQ0LjY4fDIyOC40Nw==)'>
+<polyline points='79.90,228.47 79.90,44.68 ' style='stroke-width: 0.64; stroke: #E1E0D9; stroke-linecap: butt;' />
+<polyline points='151.19,228.47 151.19,44.68 ' style='stroke-width: 0.64; stroke: #E1E0D9; stroke-linecap: butt;' />
+<polyline points='216.24,228.47 216.24,44.68 ' style='stroke-width: 0.64; stroke: #E1E0D9; stroke-linecap: butt;' />
+<polyline points='287.53,228.47 287.53,44.68 ' style='stroke-width: 0.64; stroke: #E1E0D9; stroke-linecap: butt;' />
+<polyline points='352.58,228.47 352.58,44.68 ' style='stroke-width: 0.64; stroke: #E1E0D9; stroke-linecap: butt;' />
+<polyline points='423.87,228.47 423.87,44.68 ' style='stroke-width: 0.64; stroke: #E1E0D9; stroke-linecap: butt;' />
+<polyline points='488.92,228.47 488.92,44.68 ' style='stroke-width: 0.64; stroke: #E1E0D9; stroke-linecap: butt;' />
+<line x1='311.54' y1='192.61' x2='245.29' y2='192.61' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<line x1='301.68' y1='125.37' x2='248.81' y2='125.37' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<line x1='304.86' y1='215.03' x2='244.07' y2='215.03' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<line x1='151.19' y1='170.20' x2='246.48' y2='170.20' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<line x1='156.83' y1='147.78' x2='248.81' y2='147.78' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<line x1='96.93' y1='102.95' x2='277.90' y2='102.95' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<line x1='96.93' y1='80.54' x2='278.60' y2='80.54' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<line x1='171.11' y1='58.13' x2='434.76' y2='58.13' style='stroke-width: 1.07; stroke: #898781; stroke-linecap: butt;' />
+<circle cx='245.29' cy='192.61' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='311.54' cy='192.61' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='301.68' cy='125.37' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='248.81' cy='125.37' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='244.07' cy='215.03' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='304.86' cy='215.03' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='151.19' cy='170.20' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='246.48' cy='170.20' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='248.81' cy='147.78' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='156.83' cy='147.78' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='96.93' cy='102.95' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='277.90' cy='102.95' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='278.60' cy='80.54' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='96.93' cy='80.54' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='171.11' cy='58.13' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<circle cx='434.76' cy='58.13' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #FCFCFB;' />
+<text x='475.80' y='196.18' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='19.64px' lengthAdjust='spacingAndGlyphs'>×0.3</text>
+<text x='475.80' y='128.93' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='19.64px' lengthAdjust='spacingAndGlyphs'>×0.4</text>
+<text x='475.80' y='218.59' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='19.64px' lengthAdjust='spacingAndGlyphs'>×0.4</text>
+<text x='475.80' y='173.76' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='19.64px' lengthAdjust='spacingAndGlyphs'>×5.0</text>
+<text x='475.80' y='151.35' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='19.64px' lengthAdjust='spacingAndGlyphs'>×4.7</text>
+<text x='475.80' y='106.52' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='16.88px' lengthAdjust='spacingAndGlyphs'>×21</text>
+<text x='475.80' y='84.10' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='16.88px' lengthAdjust='spacingAndGlyphs'>×21</text>
+<text x='475.80' y='61.69' style='font-size: 9.96px;fill: #52514E; font-family: "Arial";' textLength='25.45px' lengthAdjust='spacingAndGlyphs'>&gt; ×86</text>
+</g>
+<g clip-path='url(#cpMC4wMHw1NzYuMDB8MC4wMHwyNzMuNjA=)'>
+<text x='73.06' y='218.18' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='34.20px' lengthAdjust='spacingAndGlyphs'>trotzdem</text>
+<text x='73.06' y='195.76' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='26.91px' lengthAdjust='spacingAndGlyphs'>Schule</text>
+<text x='73.06' y='173.35' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='25.92px' lengthAdjust='spacingAndGlyphs'>Polizei</text>
+<text x='73.06' y='150.93' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='44.20px' lengthAdjust='spacingAndGlyphs'>[tt/l=fahren]</text>
+<text x='73.06' y='128.52' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='25.72px' lengthAdjust='spacingAndGlyphs'>Wetter</text>
+<text x='73.06' y='106.10' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='52.78px' lengthAdjust='spacingAndGlyphs'>auf jeden Fall</text>
+<text x='73.06' y='83.69' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='49.88px' lengthAdjust='spacingAndGlyphs'>zum Beispiel</text>
+<text x='73.06' y='61.28' text-anchor='end' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='67.58px' lengthAdjust='spacingAndGlyphs'>[orth="Energie.*"]</text>
+<text x='79.90' y='239.71' text-anchor='middle' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='19.06px' lengthAdjust='spacingAndGlyphs'>0.3 s</text>
+<text x='151.19' y='239.71' text-anchor='middle' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='11.73px' lengthAdjust='spacingAndGlyphs'>1 s</text>
+<text x='216.24' y='239.71' text-anchor='middle' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='11.73px' lengthAdjust='spacingAndGlyphs'>3 s</text>
+<text x='287.53' y='239.71' text-anchor='middle' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='16.62px' lengthAdjust='spacingAndGlyphs'>10 s</text>
+<text x='352.58' y='239.71' text-anchor='middle' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='16.62px' lengthAdjust='spacingAndGlyphs'>30 s</text>
+<text x='423.87' y='239.71' text-anchor='middle' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='21.52px' lengthAdjust='spacingAndGlyphs'>100 s</text>
+<text x='488.92' y='239.71' text-anchor='middle' style='font-size: 8.80px;fill: #52514E; font-family: "Arial";' textLength='21.52px' lengthAdjust='spacingAndGlyphs'>300 s</text>
+<text x='324.25' y='252.17' text-anchor='middle' style='font-size: 11.00px;fill: #52514E; font-family: "Arial";' textLength='122.94px' lengthAdjust='spacingAndGlyphs'>response time (log scale)</text>
+<circle cx='92.11' cy='19.60' r='3.91' style='stroke-width: 1.42; stroke: #2A78D6; fill: #2A78D6;' />
+<circle cx='139.41' cy='19.60' r='3.91' style='stroke-width: 1.42; stroke: #EB6834; fill: #EB6834;' />
+<text x='106.23' y='22.75' style='font-size: 8.80px;fill: #0B0B0B; font-family: "Arial";' textLength='19.06px' lengthAdjust='spacingAndGlyphs'>main</text>
+<text x='153.53' y='22.75' style='font-size: 8.80px;fill: #0B0B0B; font-family: "Arial";' textLength='14.17px' lengthAdjust='spacingAndGlyphs'>test</text>
+<text x='77.99' y='266.27' style='font-size: 8.80px;fill: #898781; font-family: "Arial";' textLength='265.30px' lengthAdjust='spacingAndGlyphs'>Hollow: search stopped (timeout) at that time; the real time is longer.</text>
+</g>
+</g>
+</svg>
