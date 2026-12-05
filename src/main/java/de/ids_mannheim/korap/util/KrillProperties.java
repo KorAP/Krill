@@ -40,9 +40,11 @@ public class KrillProperties {
     /**
      * Number of threads that count the matches and statistics of a
      * search on several leaves in parallel (shared by all searches).
-     * 1 counts in the searching thread only.
+     * 1 counts in the searching thread only. All cores by default, as
+     * searches rarely use them all at the same time.
      */
-    public static int searchThreads = 1;
+    public static int searchThreads = Runtime.getRuntime()
+            .availableProcessors();
     
     public static boolean matchExpansionIncludeContextSize = false;
     
@@ -188,7 +190,7 @@ public class KrillProperties {
             if (searchThreadsValue != null) {
                 int t = Integer.parseInt(searchThreadsValue.trim());
                 KrillProperties.searchThreads = t > 0 ? t
-                        : Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+                        : Runtime.getRuntime().availableProcessors();
             }
             if (leftContextMaxShrink != null) {
                 if (leftContextMaxShrink.equals("max")) {

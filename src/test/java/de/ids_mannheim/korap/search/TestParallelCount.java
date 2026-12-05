@@ -11,6 +11,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Properties;
 import java.util.stream.Stream;
 
 import org.apache.lucene.index.LeafReaderContext;
@@ -41,7 +42,24 @@ public class TestParallelCount {
 
     @After
     public void reset () {
-        KrillProperties.searchThreads = 1;
+        KrillProperties.searchThreads = Runtime.getRuntime()
+                .availableProcessors();
+    };
+
+
+    @Test
+    public void allCoresByDefault () {
+        int cores = Runtime.getRuntime().availableProcessors();
+        // A copy of the configuration, as updateConfigurations() resets
+        // some settings that are not given
+        Properties prop = new Properties();
+        prop.putAll(KrillProperties.loadDefaultProperties());
+        prop.setProperty("krill.search.threads", "0");
+        KrillProperties.updateConfigurations(prop);
+        assertEquals(cores, KrillProperties.searchThreads);
+        prop.setProperty("krill.search.threads", "3");
+        KrillProperties.updateConfigurations(prop);
+        assertEquals(3, KrillProperties.searchThreads);
     };
 
 

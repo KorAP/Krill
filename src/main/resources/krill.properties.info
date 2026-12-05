@@ -21,8 +21,8 @@ krill.search.memory.max = 0
 
 # Threads counting the matches of a search (once the page is full) and
 # corpus statistics on several segments in parallel, shared by all
-# searches (1 = in the searching thread only, 0 = half of the cores)
-krill.search.threads = 1
+# searches (1 = in the searching thread only, 0 = all cores, the default)
+krill.search.threads = 0
 
 # Token retrieval settings:
 #
