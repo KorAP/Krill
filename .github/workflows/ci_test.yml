@@ -34,6 +34,11 @@ jobs:
       - name: Build and install Krill
         run: mvn --file Krill/pom.xml install
 
+      - name: Build and test the index upgrade tool
+        run: |
+          KRILL_VERSION=$(mvn --file Krill/pom.xml -q help:evaluate -Dexpression=project.version -DforceStdout)
+          mvn --file Krill/index-upgrade/pom.xml package -Dkrill.version="$KRILL_VERSION"
+
       - name: Build and install Koral
         run: mvn --file Koral/pom.xml install
 

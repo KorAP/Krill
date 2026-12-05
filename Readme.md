@@ -196,6 +196,34 @@ java -jar Krill-Indexer.jar -c <properties file> \
      -i <input paths> -o <new index directory>
 ```
 
+If the KorAP JSON sources of an index are not at hand, the tool in
+`index-upgrade` exports the documents of an index of Krill 0.x as
+KorAP JSON (metadata from the stored fields, the token streams with
+their original payloads from the term vectors), and checks afterwards
+that every document of the new index has the same terms, positions,
+payloads and stored fields:
+
+```
+java -jar index-upgrade/cli/target/krill-index-upgrade.jar \
+     export <old index directory> <json directory>
+java -jar Krill-Indexer.jar -c <properties file> \
+     -i "$(ls <json directory>/*.zip | paste -sd ';')" \
+     -o <new index directory> -a -t 0 --progress
+java -jar index-upgrade/cli/target/krill-index-upgrade.jar \
+     verify <old index directory> <new index directory>
+```
+
+`export` and `verify` use all cores, the `Indexer` with `-t 0` 75% of
+them. For an index of 260,000 documents (1 billion tokens, 59 GB) on 12
+cores, `export` took 25 minutes, indexing 90 minutes and `verify` 60
+minutes. As the documents are indexed in parallel and Lucene merges
+segments differently, the order of the documents, and so of search
+results, can change. `krill-index-upgrade.jar` can be
+downloaded from the
+[release of Krill 1.0](https://github.com/KorAP/Krill/releases/download/v1.0/krill-index-upgrade.jar);
+to build it, install Krill (`mvn install`) and run
+`mvn -f index-upgrade/pom.xml package`.
+
 The fingerprints of the rebuilt indices change, so cached results,
 e.g. the `krill_cache` of Kustvakt, have to be invalidated.
 

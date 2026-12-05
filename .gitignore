@@ -2,6 +2,7 @@
 # /
 /sandbox
 /target
+/index-upgrade/*/target
 /bin
 /blib
 /public

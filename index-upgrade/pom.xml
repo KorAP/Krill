@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- Moves indexes of Krill 0.x (Lucene 5) to Krill 1.x (Lucene 10),
+       see "Upgrading to Krill 1.0" in the Readme of Krill -->
+  <groupId>de.ids-mannheim.korap.krill</groupId>
+  <artifactId>krill-index-upgrade-parent</artifactId>
+  <version>1.0</version>
+  <packaging>pom</packaging>
+  <modules>
+    <!-- Lucene 5 under its own package, so it can be used next to Lucene 10 -->
+    <module>lucene5</module>
+    <module>cli</module>
+  </modules>
+  <properties>
+    <maven.compiler.release>25</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- CI and releases set the Krill they just built -->
+    <krill.version>[1.0,2.0-alpha)</krill.version>
+  </properties>
+</project>
