@@ -1,3 +1,9 @@
+1.0.1 2026-12-05
+    - [feature] Count the matches and statistics of searches on all
+      cores by default (krill.search.threads = 0 or not set; formerly
+      half of the cores with 0 and one thread without the setting),
+      as searches rarely use all cores at the same time.
+
 1.0 2026-11-26
     - [feature] Upgrade Lucene from 5.0.0 to 10.5.1
       (margaretha; AI-assisted Claude Opus 5.5)

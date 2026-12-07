@@ -25,7 +25,8 @@ public class TestLeafSum {
 
     @After
     public void reset () {
-        KrillProperties.searchThreads = 1;
+        KrillProperties.searchThreads = Runtime.getRuntime()
+                .availableProcessors();
     };
 
 
