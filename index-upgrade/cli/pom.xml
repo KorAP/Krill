@@ -50,6 +50,35 @@
         <version>3.6.2</version>
         <executions>
           <execution>
+            <!-- For the Docker image of Kustvakt: only the tool and Lucene 5,
+                 with Krill and its dependencies from Krill-Indexer.jar next
+                 to it (2 MB instead of 38 MB); before the fat jar, which
+                 replaces the artifact of the module -->
+            <id>thin</id>
+            <phase>package</phase>
+            <goals><goal>shade</goal></goals>
+            <configuration>
+              <createDependencyReducedPom>false</createDependencyReducedPom>
+              <shadedArtifactAttached>true</shadedArtifactAttached>
+              <shadedClassifierName>thin</shadedClassifierName>
+              <artifactSet>
+                <includes>
+                  <include>de.ids-mannheim.korap.krill:krill-index-upgrade-lucene5</include>
+                </includes>
+              </artifactSet>
+              <transformers>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <mainClass>de.ids_mannheim.korap.upgrade.IndexUpgrade</mainClass>
+                  <manifestEntries>
+                    <Class-Path>Krill-Indexer.jar</Class-Path>
+                    <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
+                    <Multi-Release>true</Multi-Release>
+                  </manifestEntries>
+                </transformer>
+              </transformers>
+            </configuration>
+          </execution>
+          <execution>
             <phase>package</phase>
             <goals><goal>shade</goal></goals>
             <configuration>
