@@ -1,4 +1,7 @@
 1.0.2 2026-12-08
+    - [bugfix] The Indexer exits with an error code if it cannot write
+      the index (e.g. with a full disk), not with 0, so that scripts
+      building an index notice it.
     - [feature] The index upgrade tool tells by its exit code whether
       an index is one of Krill 0.x or 1.x (check), and moves an index
       of Krill 0.x to Krill 1.x in one step (upgrade: export, index and

@@ -88,6 +88,8 @@ public class Indexer {
     private ExecutorService pool = null;
     private Semaphore slots = null;
     private final AtomicBoolean committing = new AtomicBoolean(false);
+    // Set if the index could not be written (e.g. with a full disk)
+    private final AtomicBoolean failed = new AtomicBoolean(false);
     private int commitCount;
     private boolean progressEnabled = false;
     private SimpleProgressBar progressBar;
@@ -432,7 +434,8 @@ public class Indexer {
             this.index.commit();
         }
         catch (IOException e) {
-            log.error("Unable to commit to index " + path);
+            log.error("Unable to commit to index " + path + ": " + e);
+            this.failed.set(true);
         }
     }
 
@@ -715,6 +718,12 @@ public class Indexer {
             indexer.finishProgress();
             indexer.closeIndex();
 
+            // E.g. with a full disk, for scripts that build an index
+            if (indexer.failed.get()) {
+                System.err.println("Unable to write the index " + path);
+                System.exit(1);
+            };
+
             // Final commit
             log.info("Finished indexing.");
             // Finish indexing/deletion
@@ -737,6 +746,7 @@ public class Indexer {
         catch (IOException e) {
             log.error("Unexpected error: " + e);
             e.printStackTrace();
+            System.exit(1);
         }
     }
 
