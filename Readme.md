@@ -201,7 +201,28 @@ If the KorAP JSON sources of an index are not at hand, the tool in
 KorAP JSON (metadata from the stored fields, the token streams with
 their original payloads from the term vectors), and checks afterwards
 that every document of the new index has the same terms, positions,
-payloads and stored fields:
+payloads and stored fields. `upgrade` does all of it in one step,
+removes the exported documents if the new index is complete, and does
+nothing for an index of Krill 1.x:
+
+```
+java -jar krill-index-upgrade.jar upgrade \
+     <old index directory> [<new index directory> [<json directory>]]
+```
+
+The new index directory defaults to `<old index directory>-krill-1.0`.
+The exported documents need about as much space as the old index; by
+default, they are written next to the new index (to
+`<new index directory>.json`). `check` tells by its exit code what kind
+of index a directory holds, e.g. for scripts that start Kustvakt: 0 for
+an index of Krill 1.x, 3 for one of Krill 0.x, 4 for one of a newer Krill
+and 5 for no index:
+
+```
+java -jar krill-index-upgrade.jar check <index directory>
+```
+
+The steps of `upgrade` can also be run one by one:
 
 ```
 java -jar index-upgrade/cli/target/krill-index-upgrade.jar \
@@ -220,7 +241,7 @@ minutes. As the documents are indexed in parallel and Lucene merges
 segments differently, the order of the documents, and so of search
 results, can change. `krill-index-upgrade.jar` can be
 downloaded from the
-[release of Krill 1.0](https://github.com/KorAP/Krill/releases/download/v1.0/krill-index-upgrade.jar);
+[latest release of Krill](https://github.com/KorAP/Krill/releases/latest/download/krill-index-upgrade.jar);
 to build it, install Krill (`mvn install`) and run
 `mvn -f index-upgrade/pom.xml package`.
 

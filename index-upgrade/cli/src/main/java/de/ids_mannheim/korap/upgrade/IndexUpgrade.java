@@ -44,6 +44,12 @@ import lucene5.org.apache.lucene.util.BytesRef;
  * when its KorAP JSON sources are not at hand.
  *
  * <ul>
+ * <li><code>check</code> tells by its exit code whether an index is one
+ * of Krill 1.x (0), of Krill 0.x (3), of a newer Krill (4) or missing
+ * (5), e.g. for scripts that start Kustvakt.</li>
+ * <li><code>upgrade</code> runs <code>export</code>, the Indexer of Krill
+ * 1.x and <code>verify</code> in one go, and removes the exported
+ * documents if the new index is complete.</li>
  * <li><code>export</code> turns every document of the old index back into
  * KorAP JSON for Krill (metadata from the stored fields, the token
  * stream with the original payloads from the term vectors) in zip files
@@ -72,8 +78,49 @@ public class IndexUpgrade {
     static final Pattern ESCAPE = Pattern.compile("([#\\$\\\\])");
 
 
+    // The format of an index, with the exit code of check
+    public enum Format {
+        CURRENT(0), OLD(3), NEWER(4), NONE(5);
+
+        public final int exit;
+
+        Format (int exit) {
+            this.exit = exit;
+        };
+    };
+
+
     public static void main (String[] args) throws Exception {
-        if (args.length >= 3 && args[0].equals("export")) {
+        if (args.length == 2 && args[0].equals("check")) {
+            Format format = check(Path.of(args[1]));
+            System.out.println(describe(format, args[1]));
+            System.exit(format.exit);
+        }
+        else if (args.length >= 2 && args.length <= 4
+                && args[0].equals("upgrade")) {
+            Path oldIndex = Path.of(args[1]);
+            Path newIndex = args.length > 2 ? Path.of(args[2])
+                    : defaultNewIndex(oldIndex);
+            Format format = check(oldIndex);
+            if (format != Format.OLD) {
+                System.out.println(describe(format, args[1]));
+                // Nothing to do for an index of Krill 1.x
+                System.exit(format == Format.CURRENT ? 0 : format.exit);
+            };
+            Path work = args.length == 4 ? Path.of(args[3])
+                    : newIndex.resolveSibling(newIndex.getFileName() + ".json");
+            try {
+                if (!upgrade(oldIndex, newIndex, work, System.out))
+                    System.exit(1);
+            }
+            catch (IOException e) {
+                // E.g. not enough space or a non-empty new index
+                System.err.println("Unable to upgrade " + oldIndex + ": "
+                        + e.getMessage());
+                System.exit(1);
+            };
+        }
+        else if (args.length >= 3 && args[0].equals("export")) {
             int perZip = args.length > 3 ? Integer.parseInt(args[3]) : 1000;
             export(Path.of(args[1]), Path.of(args[2]), perZip, System.out);
         }
@@ -84,11 +131,150 @@ public class IndexUpgrade {
         else {
             System.err.println("""
                     Usage:
+                      java -jar krill-index-upgrade.jar check <index>
+                      java -jar krill-index-upgrade.jar upgrade <Krill 0.x index> [<new Krill 1.x index>, default <Krill 0.x index>-krill-1.0 [<directory for the exported documents>, default <new Krill 1.x index>.json]]
+                    or step by step:
                       java -jar krill-index-upgrade.jar export <Krill 0.x index> <output directory> [documents per zip, default 1000]
                       java -jar Krill-Indexer.jar -i "<output directory>/krill-00000.zip;..." -o <Krill 1.x index> -a -t 0 --progress
                       java -jar krill-index-upgrade.jar verify <Krill 0.x index> <Krill 1.x index>""");
             System.exit(2);
         };
+    };
+
+
+    /**
+     * Tell whether an index is one of Krill 1.x (Lucene 10), of Krill
+     * 0.x (Lucene 5), of a newer Krill or missing.
+     */
+    public static Format check (Path index) throws IOException {
+        if (!Files.isDirectory(index))
+            return Format.NONE;
+        try (org.apache.lucene.store.Directory dir = org.apache.lucene.store.FSDirectory
+                .open(index)) {
+            org.apache.lucene.index.SegmentInfos.readLatestCommit(dir);
+            return Format.CURRENT;
+        }
+        catch (org.apache.lucene.index.IndexFormatTooOldException e) {
+            return Format.OLD;
+        }
+        catch (org.apache.lucene.index.IndexFormatTooNewException e) {
+            return Format.NEWER;
+        }
+        catch (org.apache.lucene.index.IndexNotFoundException e) {
+            return Format.NONE;
+        }
+    };
+
+
+    /**
+     * Refuse to start without space for the exported documents (about
+     * 0.8 times the old index) and the new index (about as large as the
+     * old one), so that a full disk does not stop the upgrade after
+     * hours.
+     */
+    static void checkSpace (Path oldIndex, Path newIndex, Path work)
+            throws IOException {
+        long size = 0;
+        try (var files = Files.list(oldIndex)) {
+            for (Path f : files.toList())
+                size += Files.size(f);
+        };
+        Map<java.nio.file.FileStore, Long> need = new LinkedHashMap<>();
+        Map<java.nio.file.FileStore, Path> where = new LinkedHashMap<>();
+        for (Path p : List.of(work, newIndex)) {
+            Path existing = p.toAbsolutePath();
+            while (!Files.exists(existing))
+                existing = existing.getParent();
+            java.nio.file.FileStore store = Files.getFileStore(existing);
+            need.merge(store, p == work ? size * 8 / 10 : size, Long::sum);
+            where.putIfAbsent(store, existing);
+        };
+        for (var e : need.entrySet()) {
+            long free = e.getKey().getUsableSpace();
+            if (free < e.getValue())
+                throw new IOException("Not enough space in "
+                        + where.get(e.getKey()) + ": the upgrade of "
+                        + oldIndex + " needs about " + gb(e.getValue())
+                        + " there, but only " + gb(free) + " are free");
+        };
+    };
+
+
+    static String gb (long bytes) {
+        return bytes < 1e10 ? bytes / 1_000_000 + " MB"
+                : String.format("%.1f GB", bytes / 1e9);
+    };
+
+
+    /**
+     * The new index next to the old one, e.g. index-krill-1.0 for index.
+     */
+    public static Path defaultNewIndex (Path oldIndex) {
+        Path old = oldIndex.toAbsolutePath().normalize();
+        return old.resolveSibling(old.getFileName() + "-krill-1.0");
+    };
+
+
+    static String describe (Format format, String index) {
+        return switch (format) {
+            case CURRENT -> index + " is an index of Krill 1.x (Lucene "
+                    + org.apache.lucene.util.Version.LATEST + ").";
+            case OLD -> index + " is an index of Krill 0.x (Lucene 5),"
+                    + " which Krill 1.x and Kustvakt 2.x cannot use."
+                    + " Upgrade it to " + defaultNewIndex(Path.of(index))
+                    + " with: java -jar krill-index-upgrade.jar upgrade "
+                    + index;
+            case NEWER -> index + " is an index of a newer Krill than Krill"
+                    + " 1.x (Lucene " + org.apache.lucene.util.Version.LATEST
+                    + ").";
+            case NONE -> "There is no index in " + index + ".";
+        };
+    };
+
+
+    /**
+     * Move a Krill 0.x index to a new Krill 1.x index: export its
+     * documents to work, index them with the Indexer of Krill 1.x on
+     * all cores and verify the new index. The exported documents are
+     * removed if the new index is complete, and kept otherwise.
+     *
+     * @return whether the new index has the same documents
+     */
+    public static boolean upgrade (Path oldIndex, Path newIndex, Path work,
+            PrintStream log) throws IOException {
+        for (Path p : List.of(newIndex, work)) {
+            if (Files.isDirectory(p)) {
+                try (var entries = Files.list(p)) {
+                    if (entries.findAny().isPresent())
+                        throw new IOException(p + " is not empty");
+                };
+            }
+            else if (Files.exists(p))
+                throw new IOException(p + " is not a directory");
+        };
+        checkSpace(oldIndex, newIndex, work);
+        long start = System.nanoTime();
+        List<Path> zips = export(oldIndex, work, 1000, log);
+        if (zips.isEmpty())
+            throw new IOException("There are no documents in " + oldIndex);
+        log.println("Indexing the exported documents to " + newIndex);
+        de.ids_mannheim.korap.index.Indexer.main(new String[] { "-i",
+                String.join(";", zips.stream().map(Path::toString).toList()),
+                "-o", newIndex.toString(), "-a", "-t", "0" });
+        log.println("Verifying " + newIndex);
+        if (!verify(oldIndex, newIndex, log)) {
+            log.println("The new index differs from " + oldIndex
+                    + ", the exported documents are kept in " + work);
+            return false;
+        };
+        try (var paths = Files.walk(work)) {
+            for (Path p : paths.sorted(Collections.reverseOrder()).toList())
+                Files.delete(p);
+        };
+        log.println("Upgraded " + oldIndex + " to " + newIndex + " in "
+                + (System.nanoTime() - start) / 60_000_000_000L
+                + " minutes. Use " + newIndex + " as the index.");
+        return true;
     };
 
 

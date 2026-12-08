@@ -21,6 +21,12 @@ jobs:
       - name: Build jars
         run: mvn -B package
 
+      - name: Build the index upgrade tool against this Krill
+        run: |
+          mvn -B -q install -DskipTests
+          mvn -B -f index-upgrade/pom.xml package -DskipTests \
+              -Dkrill.version="$(mvn -q help:evaluate -Dexpression=project.version -DforceStdout)"
+
       - name: Get version and pre-release status
         id: get_version
         run: |
@@ -69,6 +75,7 @@ jobs:
           files: |
             target/Krill-Indexer.jar
             target/Krill-MetaExporter.jar
+            index-upgrade/cli/target/krill-index-upgrade.jar
           # Fail instead of silently publishing a release without a jar
           fail_on_unmatched_files: true
         env:

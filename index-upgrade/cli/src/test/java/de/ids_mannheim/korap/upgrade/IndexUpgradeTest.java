@@ -98,6 +98,41 @@ public class IndexUpgradeTest {
     };
 
 
+    @Test
+    public void checkAndUpgradeIndex () throws Exception {
+        Path tmp = Files.createTempDirectory("krill-index-upgrade");
+        Path oldIndex = tmp.resolve("old");
+        createKrill0Index(oldIndex);
+        assertEquals(IndexUpgrade.Format.OLD, IndexUpgrade.check(oldIndex));
+        assertEquals(IndexUpgrade.Format.NONE,
+                IndexUpgrade.check(tmp.resolve("missing")));
+        Files.createDirectories(tmp.resolve("empty"));
+        assertEquals(IndexUpgrade.Format.NONE,
+                IndexUpgrade.check(tmp.resolve("empty")));
+
+        Path newIndex = tmp.resolve("new"), work = tmp.resolve("new.json");
+        PrintStream quiet = new PrintStream(new ByteArrayOutputStream());
+        assertTrue(IndexUpgrade.upgrade(oldIndex, newIndex, work, quiet));
+        assertEquals(IndexUpgrade.Format.CURRENT,
+                IndexUpgrade.check(newIndex));
+        assertEquals(2, new KrillIndex(newIndex).numberOf("documents"));
+        // The exported documents are removed
+        assertFalse(Files.exists(work));
+
+        assertEquals(tmp.resolve("old-krill-1.0").toAbsolutePath(),
+                IndexUpgrade.defaultNewIndex(oldIndex));
+
+        // An existing index is not overwritten
+        try {
+            IndexUpgrade.upgrade(oldIndex, newIndex, work, quiet);
+            throw new AssertionError("Upgraded to a non-empty directory");
+        }
+        catch (IOException e) {
+            assertTrue(e.getMessage().endsWith("is not empty"));
+        };
+    };
+
+
     static void assertField (JsonNode doc, String key, String type,
             String value) {
         for (JsonNode f : doc.at("/fields")) {

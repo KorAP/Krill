@@ -1,3 +1,10 @@
+1.0.2 2026-12-08
+    - [feature] The index upgrade tool tells by its exit code whether
+      an index is one of Krill 0.x or 1.x (check), and moves an index
+      of Krill 0.x to Krill 1.x in one step (upgrade: export, index and
+      verify; to <index>-krill-1.0 by default, and only with enough
+      space on the disk), e.g. for Docker setups that find an old index.
+
 1.0.1 2026-12-05
     - [feature] Count the matches and statistics of searches on all
       cores by default (krill.search.threads = 0 or not set; formerly
